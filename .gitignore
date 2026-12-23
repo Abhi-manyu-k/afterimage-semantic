@@ -1,0 +1,10 @@
+local/
+.venv/
+__pycache__/
+.ruff_cache/
+.pytest_cache/
+.DS_Store
+*.pt
+*.parquet
+*.safetensors
+!weights/online.safetensors
