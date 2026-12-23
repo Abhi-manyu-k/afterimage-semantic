@@ -1,0 +1,9 @@
+start,method,old_before,lost,new_total,new_correct
+5,calibrated,3309,36,3050,1816
+5,plain,3309,327,3050,1767
+10,calibrated,3309,38,3050,1939
+10,plain,3309,262,3050,1915
+15,calibrated,3309,63,3050,1852
+15,plain,3309,389,3050,1835
+20,calibrated,3309,31,3050,1893
+20,plain,3309,260,3050,1857

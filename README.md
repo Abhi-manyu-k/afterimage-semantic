@@ -1,12 +1,38 @@
 # Afterimage Semantic
 
+**Decisions across the original 150 intents stayed stable through 116,540 online word updates.** The classifier scored 73.89% at the start and end. All 3,309 initially correct answers stayed correct. After adding 77 new choices, 41 old answers switched to a competing label. The adapter stayed at 1,882,305 tensor bytes, including all 227 label slots.
+
+The new design learns which features vary within similar requests. It uses that information to teach fresh classes, then stores their scoring rules in fixed language-model coordinates. [Results, tradeoffs and negative controls](STABILITY.md) · [Reproduction guide](AUDIT.md) · [Original experiment](#original-experiment)
+
+## Run the new version
+
+Use Python 3.11 and curl. The tests use the published adapters offline. The demo needs the base model downloaded once.
+
+```sh
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+python download.py
+python live.py --weights weights/stable.safetensors "I lost my wallet and need to freeze my card"
+python live.py --weights weights/expanded.safetensors "Where is my new card?"
+python enroll.py examples.json local/sky.safetensors
+python live.py --weights local/sky.safetensors "How do I remove fingerprints from the lens?"
+printf 'the sky is clear tonight\nwe need to clean the telescope\n' | python adapt.py --weights local/sky.safetensors local/later.safetensors
+python live.py --weights local/later.safetensors "My telescope won't track Polaris"
+```
+
+[examples.json](examples.json) adds two intents. For custom classes, supply 2–77 new names, each up to 64 UTF-8 bytes, with equal numbers of 1–20 short examples. Start from the 150-class stable adapter. The expanded adapter already uses every slot. Commands that write checkpoints expect fresh output paths. The original CLI defaults remain available for reproducing the first experiment.
+
+## Original experiment
+
 Can one fixed-size layer learn patterns from unlabeled requests, use them to predict words, and reuse them to recognize an intent from a single example?
 
 **Yes for new wording in familiar categories. We still saw forgetting.** A frozen [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) plus a small adaptive layer beat a matched normalization baseline on [CLINC150](https://aclanthology.org/D19-1131/). The advantage reversed when entire categories were absent from the unlabeled stream.
 
 This is a local CPU experiment. It includes trained weights, a raw-text learning command, controls, negative results, and [instructions for independent replication](AUDIT.md).
 
-## Try it
+### Try the original adapter
 
 Use Python 3.11 and curl. These commands download the frozen model and the public request dataset, checking file hashes. The unit tests work without these downloads.
 

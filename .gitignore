@@ -8,3 +8,5 @@ __pycache__/
 *.parquet
 *.safetensors
 !weights/online.safetensors
+!weights/stable.safetensors
+!weights/expanded.safetensors

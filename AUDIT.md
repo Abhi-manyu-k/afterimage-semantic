@@ -27,7 +27,7 @@ python corpus.py
 python legacy_audit.py
 python routing.py
 python protect.py
-diff -ru results local/results
+for file in local/results/*.csv; do diff "results/$(basename "$file")" "$file"; done
 python live.py --weights local/protected.safetensors "The clockmaker hid a violet compass"
 ```
 
@@ -60,3 +60,30 @@ The reference semantic file has SHA-256 digest `10342bfeaf22c9d8188cc4c941d5fbb1
 ## Stronger audit
 
 Repeat with new stream orders and blocked domains. Compare against a stronger sentence encoder, more bag-of-words baselines, and random routes over multiple seeds. Match compute and memory. Check how often a locked region sees conflicting gold tokens. Measure general language ability on unrelated fresh text before and after the full adapter. Publish all losses, including forgotten examples that an aggregate gain can hide.
+
+## Replicate the fixed-coordinate experiment
+
+This extension uses the same base weights, CLINC data, environment variables and Python dependencies. See [the results and interpretation](STABILITY.md). Start a new environment as above. If you already built features and prefixes for the original experiment, skip the first three commands. The contrast script fetches pinned Banking77 data and the transfer evaluation fetches the CLINC domain mapping. Both verify file digests.
+
+```sh
+python download.py
+python features.py
+python prefixes.py
+python contrast.py
+python stable_run.py
+python stable_eval.py
+python expansion.py
+python competition.py
+python robustness.py
+python compose.py
+cmp weights/stable.safetensors local/stable.safetensors
+cmp weights/expanded.safetensors local/expanded.safetensors
+```
+
+Use the default local work path for those comparisons, or substitute AFTERIMAGE_WORK. For the check against all old prefixes, also run the original rebuild through protect.py, then run `python stable_legacy.py`. Compare the full set of CSVs only after both runs. Cache files are evaluator inputs. The public demo only needs the LM and one adapter.
+
+* **Stability.** Check that every logit in stable_run.py matches the initial evaluation at all 15 checkpoints, the dictionary actually changes, and all word parameters match the original run. The older online weights are used for verification only. The script starts from a fresh learner.
+* **Transfer.** In stable_eval.py, look for train labels used only to exclude categories. The first 1 or 5 validation examples per class teach the CLINC readout. Banking uses the first 1 or 5 training examples per class. In name-only runs no labeled example enters the classifier. The shuffled control preserves cluster sizes, and the support-only controls remove stream information. Compare all columns in stable_summary.csv, including the original-view raw baseline.
+* **Expansion.** The saved expanded adapter adds 77 classes from Banking77 to the full 150-class CLINC model. This model has seen CLINC banking topics. The stricter transfer-only model omits both finance domains and is evaluated separately. For calibration, let d be the difference of the two cohort means and C the learned residual covariance. The adjustment for new classes is 0.25 times the projection of the centered query onto (C + 0.5 I)⁻¹d, normalized by the projection of d, minus 0.10. competition.py reports other offsets and a test-informed zero-loss diagnostic. robustness.py repeats the calculation on each of the next four groups of five support examples per label. In expansion.py the three within-CLINC cohort orders are evaluated without the two-cohort correction.
+* **Synthesis.** Check that synthesize() in compose.py only receives observed cells and an explicit factor matrix. No held-out support vector enters the fit. There are 12 missing pairs and four evaluation phrases per fold. Verify both the 36-way and the 186-way results.
+* **Suggested independent checks.** Use a genuinely new dataset and report performance before any threshold changes. Replace natural intent names with opaque IDs. Break the correlation between corpus style and label cohort. Repeat with new support sets and stream orders. Count displaced answers even if overall accuracy rises.

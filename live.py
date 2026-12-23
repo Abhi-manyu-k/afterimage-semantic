@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from common import load, init, t, root
 from features import embed
+from stable import Stable
+from contrast import focus
 from dictionary import pool
 from legacy_audit import hits
 from legacy.learner import Learner
@@ -24,7 +26,7 @@ def adapters(path):
         old.load_state_dict({k[7:]: v for k, v in w.items() if k.startswith("legacy.")})
     if "decisions" in w:
         guard = Guard(w["decisions"])
-    m = Memory()
+    m = Stable() if "occupied" in w else Memory()
     m.load_state_dict({k: w[k] for k in m.state_dict()})
     return m, old, guard
 
@@ -48,9 +50,15 @@ def query(text, tok, lm, m, old, guard):
             p, locked = guard.choose(j[0].tolist(), p)
             if locked:
                 path = "guard"
-    labels = json.loads((root / "weights/intents.json").read_text())
-    z = m.code(pool(embed(tok, lm, [text]).half()))
-    top = (z @ m.readout.float().T).topk(3).indices[0].tolist()
+    if isinstance(m, Stable):
+        labels = m.labels()
+        raw, short = pool(embed(tok, lm, [text, focus(text)]).half()).split(1)
+        scores = m.scores(raw, short)
+    else:
+        labels = json.loads((root / "weights/intents.json").read_text())
+        z = m.code(pool(embed(tok, lm, [text]).half()))
+        scores = z @ m.readout.float().T
+    top = scores.topk(3).indices[0].tolist()
     return dict(
         intents=[labels[i] for i in top],
         frozen=tok.decode([int(j[0, 0])]),

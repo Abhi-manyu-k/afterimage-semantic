@@ -1,0 +1,16 @@
+fold,method,total,correct,action,object,joint_correct
+0,shuffled,48,1,8,37,0
+0,frozen,48,15,23,35,
+0,support,48,22,28,41,19
+0,portable,48,28,32,44,19
+0,full,48,19,27,37,15
+1,shuffled,48,1,9,36,0
+1,frozen,48,21,26,36,
+1,support,48,26,29,42,21
+1,portable,48,25,28,44,16
+1,full,48,23,27,39,17
+2,shuffled,48,0,6,33,0
+2,frozen,48,21,26,40,
+2,support,48,19,25,39,13
+2,portable,48,23,28,41,13
+2,full,48,16,24,36,9
