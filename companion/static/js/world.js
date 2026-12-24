@@ -294,7 +294,17 @@ const TELL = {
 /** A question about one of their own lines means nothing without the line. */
 const inFull = (s) => (s.quote ? `“${s.quote}” ${s.question}` : s.question);
 
-function grow(box) { box.style.height = "auto"; box.style.height = `${box.scrollHeight}px`; }
+/** A box is as tall as what is in it. It is measured again whenever its width or its look changes, so one that was measured
+ *  before its styles had come, or while it was out of sight, puts itself right. */
+function grow(box) {
+  box.style.height = "auto";
+  if (box.offsetParent) box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`;
+  if (!fitted.has(box)) { fitted.set(box, 0); fits.observe(box); }
+}
+const fitted = new WeakMap(); // box → how wide it was when last measured
+const fits = new ResizeObserver((seen) => {
+  for (const { target, contentRect } of seen) if (fitted.get(target) !== contentRect.width) { fitted.set(target, contentRect.width); grow(target); }
+});
 
 function skip() {
   localStorage.removeItem(draftKey());

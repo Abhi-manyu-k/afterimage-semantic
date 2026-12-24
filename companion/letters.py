@@ -119,6 +119,7 @@ class Letters:
             "avoid": kept.get("avoid") or "",
             "ideas": kept.get("ideas") or [],
             "loose": kept.get("loose") or "",
+            "let_be": kept.get("let_be") or [],
             "begun": bool(kept.get("begun") or kept.get("people")),
         }
 
@@ -344,10 +345,22 @@ class Letters:
         """What sort of suggestion a key was."""
         if key.startswith("o-"):
             return "open"
+        if key.startswith("end:"):
+            return "end"
         if key in _BETWEEN:
             return "between"
         head = key.split(":")[0]
         return head if head in ("answer", "again", "gap") else "place" if head in _PLACES and ":" in key else "idea" if key else ""
+
+    def loose_ends(self) -> list[dict[str, Any]]:
+        """What the writer left open and hasn't followed yet, or asked to be left alone about."""
+        placed, loose = self.pieces()
+        past = {p["spark"] for p in placed + loose} | set(self.about()["let_be"])
+        return [e for e in World(self.db).now().ends if e["key"] not in past]
+
+    def let_be(self, key: str, on: bool = True) -> None:
+        about = self.about()
+        self._keep({**about, "let_be": [k for k in about["let_be"] if k != key][-999:] + [key] * on})
 
     def next_spark(self, skip: list[str] | None = None, day: int | None = None) -> dict[str, Any] | None:
         """One thing worth writing now. It never offers the same sort of thing twice running, and it steps back from
@@ -380,6 +393,11 @@ class Letters:
             """The same list, starting somewhere else each day."""
             return [items[(i + day) % len(items)] for i in range(len(items))]
 
+        # What they left open themselves comes first: they have already begun it.
+        for i, e in enumerate(sorted(self.loose_ends(), key=lambda e: e["turn"])[:24]):
+            promised = e["kind"] == "later" and e["form"] in FORMS and e["from"]  # promised in a letter, so told in one
+            offer("end", i * 0.35, e["key"], e["form"] if promised else "", e["question"], e["why"], e["from"] if promised else "",
+                  quote=e["quote"], where=e["where"], page=e["piece"], star=e["star"], carry=e["piece"] if e["kind"] == "halfway" else "")
         for i, idea in enumerate(about["ideas"]):
             who = (people[1] if idea.get("from") == "other" else people[0] if idea.get("from") == "one" else quiet) if people else ""
             names = {"a": who, "b": next((n for n in people if n != who), "")}

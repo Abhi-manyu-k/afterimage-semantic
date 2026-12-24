@@ -2,6 +2,7 @@
    Every line here is the writer's own and opens where it was written. */
 
 #world { display: grid; grid-template-columns: 250px minmax(0, 1fr) 250px; overflow: hidden; }
+.side-open #guide { padding-right: 20px; }
 .side-open #world { grid-template-columns: 250px minmax(0, 1fr) min(400px, 92vw); }
 .entering #world > *:not(#world-side) { animation: dusk 0.5s ease-out both 0.1s; }
 @keyframes dusk { from { opacity: 0; } }
@@ -61,7 +62,7 @@
 #guide-quote:empty, #guide-why:empty { display: none; }
 #guide-why { margin-top: 9px; color: #aeb9cd; font-size: 14px; text-wrap: balance; }
 #guide-field { margin-top: 14px; }
-#guide-text { display: block; width: 100%; max-height: 24vh; padding: 13px 18px; border-radius: 14px; border: 1px solid rgba(220, 230, 250, 0.2); background: rgba(12, 16, 32, 0.84); resize: none; outline: none; overflow-y: auto; scrollbar-width: none; font: 400 19px/1.5 var(--serif); color: #fff; caret-color: var(--sun); unicode-bidi: plaintext; text-align: start; transition: border-color 0.3s, box-shadow 0.3s; }
+#guide-text { display: block; width: 100%; min-height: 56px; max-height: 24vh; padding: 13px 18px; border-radius: 14px; border: 1px solid rgba(220, 230, 250, 0.2); background: rgba(12, 16, 32, 0.84); resize: none; outline: none; overflow-y: auto; scrollbar-width: none; font: 400 19px/1.5 var(--serif); color: #fff; caret-color: var(--sun); unicode-bidi: plaintext; text-align: start; transition: border-color 0.3s, box-shadow 0.3s; }
 #guide-text:focus { border-color: rgba(255, 184, 113, 0.55); box-shadow: 0 0 44px rgba(255, 184, 113, 0.09); }
 #guide-text::placeholder { color: #8e99af; }
 #guide-ideas { display: grid; gap: 6px; margin-top: 12px; justify-items: center; }
