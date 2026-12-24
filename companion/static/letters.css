@@ -160,7 +160,7 @@ li:hover .track-out, .track-out:focus-visible { opacity: 1; }
 #letters-begin .guide-button.primary { margin-top: 14px; }
 
 /* Loose */
-#letters-loose { padding: 12vh 40px 130px; -webkit-mask-image: linear-gradient(#000 calc(100% - 120px), transparent calc(100% - 62px)); mask-image: linear-gradient(#000 calc(100% - 120px), transparent calc(100% - 62px)); }
+#letters-loose { padding: 12vh 40px 130px; -webkit-mask-image: linear-gradient(transparent 34px, #000 78px calc(100% - 120px), transparent calc(100% - 62px)); mask-image: linear-gradient(transparent 34px, #000 78px calc(100% - 120px), transparent calc(100% - 62px)); }
 #spark { width: min(100%, 720px); margin: 0 auto; text-align: center; }
 #spark.arriving > * { animation: rise 0.9s var(--ease) both; }
 #spark.arriving > #spark-why { animation-delay: 0.14s; }
@@ -189,7 +189,7 @@ li:hover .track-out, .track-out:focus-visible { opacity: 1; }
 
 /* In order: a thread with a letter on either side of it */
 #letters-order { padding: 104px 32px 250px; }
-#letters-order:has(+ #letters-tray:not(.hidden)) { -webkit-mask-image: linear-gradient(#000 calc(100% - 235px), transparent calc(100% - 165px)); mask-image: linear-gradient(#000 calc(100% - 235px), transparent calc(100% - 165px)); }
+#letters-order:has(+ #letters-tray:not(.hidden)) { -webkit-mask-image: linear-gradient(transparent 34px, #000 78px calc(100% - 235px), transparent calc(100% - 165px)); mask-image: linear-gradient(transparent 34px, #000 78px calc(100% - 235px), transparent calc(100% - 165px)); }
 #thread { position: relative; width: min(100%, 860px); margin: 0 auto; }
 #thread::before { content: ""; position: absolute; left: 50%; top: -20px; bottom: -40px; width: 1px; background: linear-gradient(transparent, rgba(255, 222, 176, 0.5) 60px, rgba(255, 222, 176, 0.5) calc(100% - 90px), transparent); box-shadow: 0 0 9px rgba(255, 196, 126, 0.3); }
 #thread-lean { width: min(100%, 640px); margin: 0 auto 26px; text-align: center; color: #c0c9da; text-wrap: balance; }

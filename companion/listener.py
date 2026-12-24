@@ -213,7 +213,10 @@ class Listener:
             until = time.monotonic() + seconds
             while new and time.monotonic() < until:
                 some, new = new[:8], new[8:]
-                self._listen(some)
+                try:
+                    self._listen(some)
+                except (OSError, ValueError, KeyError, MemoryError, sqlite3.Error):
+                    return {t: self.heard[m] for t, m in marks.items() if m in self.heard}  # never stand between the writer and an answer
         if new and seconds < 60:
             self.catch_up([t for _, t in new])
         return {t: self.heard[m] for t, m in marks.items() if m in self.heard}

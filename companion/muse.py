@@ -17,7 +17,7 @@ from typing import Any, Iterator
 
 from .journal import Journal, parse_day
 from .llm import LocalLLMClient
-from .lookup import MAY_ASK, hold_back
+from .lookup import MAY_ASK, asks_for_a_fact, hold_back
 from .multilingual import split_sentences_with_spans
 
 PAGE_CHARS = 4500
@@ -269,8 +269,8 @@ def talk(
     messages = build_messages(page, history, ask, system)
     # Only when the writer asks something of their own. The ready-made questions are about the page, and need no facts.
     may_look = may_look and journal.settings()["lookups"] == "ask"
-    if may_look:
-        messages[0]["content"] = messages[0]["content"].replace(system, system + MAY_ASK, 1)
+    if may_look and asks_for_a_fact(shown or ask):
+        messages[-1]["content"] += MAY_ASK
     try:
         for event in hold_back(llm.stream(messages)) if may_look else llm.stream(messages):
             if "text" in event:

@@ -21,7 +21,7 @@ from companion.ear import closest
 from companion.letters import CLEAR, PROOF, Letters
 from companion.letters_api import question
 from companion.listener import Listener, Small, Words
-from companion.lookup import MAY_ASK, few_words, hold_back, look_up
+from companion.lookup import MAY_ASK, asks_for_a_fact, few_words, hold_back, look_up
 from companion.tests.test_daily import Client, FakeModel
 from companion.tests.test_world import Base
 
@@ -226,7 +226,16 @@ class LookupTest(Base):
             self.assertEqual(heard("I don't know tide clocks.\nLOOK UP: tide clock\nThanks", size), ("I don't know tide clocks.", ["tide clock"]))
             self.assertEqual(heard("**Look up:** “tide clock”.", size), ("", ["tide clock"]))
             self.assertEqual(heard("Look up at the LOOKOUT. L", size), ("Look up at the LOOKOUT. L", []))
+        ended = iter([{"text": "Hm.\nLOOK UP:"}, {"text": " tide clock"}, {"text": "\n"}, {"text": "never read"}])
+        self.assertEqual([*hold_back(ended)][-1], {"lookup": "tide clock"})
+        self.assertEqual(next(ended), {"text": "never read"})
         self.assertEqual(list(hold_back([{"text": "Hm."}, {"done": True}])), [{"text": "Hm."}, {"done": True}])
+
+    def test_only_questions_about_the_world_may_need_looking_up(self) -> None:
+        for ask in ("Were people ever really paid in fish?", "How do tide clocks work?", "When did the last ferry run?", "Is it true that plums keep all winter?", "What is a Michaelmas rent?"):
+            self.assertTrue(asks_for_a_fact(ask), ask)
+        for ask in ("What is this page really about?", "Is this any good?", "Is she lying?", "How do I end it?", "Where is the best line in this letter?", "Who is the light for?"):
+            self.assertFalse(asks_for_a_fact(ask), ask)
 
     def test_the_writer_decides(self) -> None:
         fake = FakeModel(["I don't know it. ", "LOOK", " UP: tide clock"])
@@ -236,18 +245,19 @@ class LookupTest(Base):
             client.post("/api/companion/connect", json={"enabled": True, "endpoint": fake.url, "model": "tiny-chat"})
             client.post("/api/letters/begin", json={})
             page = client.post("/api/letters", json={"body": "The tide clock is wrong."}).json()["id"]
-            said = [json.loads(line) for line in client.post(f"/api/letters/{page}/talk", json={"text": "Is it right?"}).text.splitlines()]
+            said = [json.loads(line) for line in client.post(f"/api/letters/{page}/talk", json={"text": "Are they ever right?"}).text.splitlines()]
             self.assertEqual([e["lookup"] for e in said if "lookup" in e], ["tide clock"])
-            self.assertIn(MAY_ASK.strip(), fake.requests[-1]["messages"][0]["content"])
-            client.post(f"/api/letters/{page}/talk", json={"ask": "alive"})
-            self.assertNotIn(MAY_ASK.strip(), fake.requests[-1]["messages"][0]["content"])
+            self.assertIn(MAY_ASK.strip(), fake.requests[-1]["messages"][-1]["content"])
+            for about_the_page in ({"ask": "alive"}, {"text": "Is this any good?"}):
+                client.post(f"/api/letters/{page}/talk", json=about_the_page)
+                self.assertNotIn(MAY_ASK.strip(), fake.requests[-1]["messages"][-1]["content"])
             self.assertEqual(client.get(f"/api/letters/{page}/talk").json()["messages"][-1]["content"][:16], "I don't know it.")
             opened.assert_not_called()
             self.assertEqual(client.post("/api/lookup", json={"words": "tide clock"}).json()["title"], "Tide clock")
             client.ask("PATCH", "/api/settings", json={"lookups": "off"})
             self.assertEqual(client.post("/api/lookup", json={"words": "tide clock"}).status_code, 403)
-            client.post(f"/api/letters/{page}/talk", json={"text": "Is it right?"})
-            self.assertNotIn(MAY_ASK.strip(), fake.requests[-1]["messages"][0]["content"])
+            client.post(f"/api/letters/{page}/talk", json={"text": "Are they ever right?"})
+            self.assertNotIn(MAY_ASK.strip(), fake.requests[-1]["messages"][-1]["content"])
             self.assertEqual(opened.call_count, 1)
 
 

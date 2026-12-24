@@ -16,11 +16,17 @@ from typing import Any, Iterable, Iterator
 
 LONGEST = 80
 MARK = "LOOK UP:"
-# Added to what the companion is told, wherever lookups are allowed.
+# Said after a question that may be about the real world. A small model minds what is said last, and forgets it when told in general.
 MAY_ASK = (
-    " Answer from the page. Only when the question itself is about something in the real world that you aren't sure of, such as whether a custom existed or where a place is, "
-    f"say in one sentence that you aren't sure, and end with a line that reads {MARK} and two to six words for an encyclopedia. Leave out the names of people in these pages."
+    "\n\n(If this asks about something in the real world and you aren't sure of the answer, don't guess and don't retell the page. Say in one sentence that you aren't sure, "
+    f"then end with a line that reads {MARK} and two to six words for an encyclopedia, without the names of people in these pages. If it only asks about the page, just answer.)"
 )
+_FACT = re.compile(
+    r"\b(((did|were|was|are|is|do|does|has|have) )?(people|there|anyone|anybody|somebody|they) (ever|really|actually|still)|is it true|in real life|real(ly)? (place|exist\w*)|existed|exists?|"
+    r"historical(ly)?|accurate|when (did|was|were)|where (is|was|are)|what (is|was|are|were) an?|who was|how (do|does|did|long ago|far|old|many)|(which|what) (year|century)|"
+    r"what (do|did) (they|people) call)\b", re.I)
+# The page, or something in it: that is a question the companion can answer by reading.
+_PAGE = re.compile(r"\b(this|my|the) (page|piece|letter|postcard|email|note|scene|line|sentence|paragraph|ending|opening|story|book|poem|title)\b|\bdo I\b|\bshould I\b", re.I)
 _SCRIPTS = (("hi", "\u0900", "\u097f"), ("ur", "\u0600", "\u06ff"), ("bn", "\u0980", "\u09ff"), ("pa", "\u0a00", "\u0a7f"), ("ta", "\u0b80", "\u0bff"))
 
 
@@ -30,6 +36,10 @@ def trusted() -> ssl.SSLContext:
     if not context.cert_store_stats()["x509_ca"] and Path("/etc/ssl/cert.pem").exists():
         context.load_verify_locations("/etc/ssl/cert.pem")
     return context
+
+
+def asks_for_a_fact(question: str) -> bool:
+    return bool(_FACT.search(question)) and not _PAGE.search(question)
 
 
 def few_words(text: str) -> str:
@@ -90,6 +100,8 @@ def hold_back(events: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
             continue
         if asked is not None:
             asked += event["text"]
+            if few_words(asked.rpartition("\n")[0]) or len(asked) > 300:
+                break  # the words are complete, so there is nothing left to wait for
             continue
         held += event["text"]
         found = _FOUND.search(held)
@@ -106,4 +118,4 @@ def hold_back(events: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
         yield {"lookup": words}
 
 
-__all__ = ["LONGEST", "MARK", "MAY_ASK", "few_words", "hold_back", "look_up", "trusted"]
+__all__ = ["LONGEST", "MARK", "MAY_ASK", "asks_for_a_fact", "few_words", "hold_back", "look_up", "trusted"]
