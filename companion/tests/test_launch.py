@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -316,6 +317,46 @@ class TestTheWindow(unittest.TestCase):
     def test_a_door_that_will_not_open_says_so_in_the_window(self) -> None:
         said = self.launch("import webview; webview.settings['fail'] = True\nimport companion.door\ndef no(*_): raise OSError('no such door')\ncompanion.door.Door = no")
         self.assertEqual(said[-1], "trouble: no such door", self.said)
+
+
+# The page's side of the sky, with a painter that writes down what it is asked for and takes its time.
+FAKE_PAINTER = """
+const asked = [];
+globalThis.window = globalThis;
+globalThis.HTMLCanvasElement = class { transferControlToOffscreen() { return {}; } };
+globalThis.addEventListener = () => {};
+globalThis.document = { addEventListener() {}, hidden: false, createElement: () => ({}) };
+globalThis.matchMedia = () => ({ matches: true });
+globalThis.innerWidth = 900; globalThis.innerHeight = 600; globalThis.devicePixelRatio = 1;
+globalThis.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 1);
+globalThis.Worker = class extends EventTarget {
+  constructor() { super(); setTimeout(() => this.say({ able: true }), 5); }
+  say(data) { const e = Object.assign(new Event("message"), { data }); this.onmessage?.(e); this.dispatchEvent(e); }
+  terminate() { this.gone = true; }
+  postMessage(what) { if (what.canvas || this.gone) return; asked.push(what.light); setTimeout(() => this.say({ painted: true }), 20); }
+};
+const { LiveSky } = await import(process.argv[1]);
+const canvas = Object.assign(new HTMLCanvasElement(), { classList: { add() {} }, style: {}, clientWidth: 900, clientHeight: 600, width: 0, height: 0 });
+const sky = new LiveSky(canvas);
+sky.setDate("2031-03-01");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+await wait(60);
+for (const light of [0.3, 0.5, 0.7, 0.9]) { sky.setLight(light); await wait(4); }
+await wait(120);
+console.log(JSON.stringify(asked));
+process.exit(0);
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node to run the page's own code")
+class TestTheSky(unittest.TestCase):
+    def test_the_newest_sky_always_reaches_the_painter(self) -> None:
+        out = subprocess.run(["node", "--input-type=module", "-e", FAKE_PAINTER, (REPO / "companion/static/js/sky.js").as_uri()], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        asked = json.loads(out.stdout)
+        self.assertGreater(len(asked), 1)
+        self.assertEqual(asked[-1], 0.9)
+        self.assertLess(len(asked), 6)  # what was asked for while it was busy is not painted late
 
 
 if __name__ == "__main__":

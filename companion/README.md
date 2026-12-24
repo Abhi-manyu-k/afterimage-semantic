@@ -52,7 +52,9 @@ python3 -m companion --port 8765
 
 No model yet? With Ollama installed, **Get this companion** in the same place downloads one that fits the Mac’s memory and connects it.
 
-Nothing starts when Afterimage opens. The model wakes when you open the companion with `⌘J`, or press something in teal that asks it, and not before. If LM Studio or Ollama isn't running, it is started then; when the app closes, quits or crashes, that is undone. Anything that was already running is left as it was. Turn this off in Settings. For llama.cpp, MLX and other servers, start them yourself.
+Afterimage opens on the page, with the cursor in it. Everything else comes in behind it, and keys pressed while the window is still opening are typed into the page.
+
+No model starts when Afterimage opens. The model wakes when you open the companion with `⌘J`, or press something in teal that asks it, and not before. If LM Studio or Ollama isn't running, it is started then; when the app closes, quits or crashes, that is undone. Anything that was already running is left as it was. Turn this off in Settings. For llama.cpp, MLX and other servers, start them yourself.
 
 Loading can take a minute or more the first time. With 8 GB of memory or less, it gives the memory back ten minutes after you stop. Everything else works while it loads. You can ask straight away: the question waits and says how long it has been.
 
