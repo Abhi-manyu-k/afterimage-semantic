@@ -1,4 +1,4 @@
-"""Routes for Letters, and what the local model is asked there."""
+"""Routes for Pieces (called letters in the code), and what the local model is asked there."""
 
 from __future__ import annotations
 
@@ -17,14 +17,16 @@ from .llm import LocalLLMClient
 if TYPE_CHECKING:
     from .app import AppContext
 
-Form = Literal["letter", "postcard", "email", "note", "playlist"]
+Form = Literal["prose", "letter", "postcard", "email", "note", "playlist"]
 Arrived = Literal["", "unknown", "delivered", "sent_unconfirmed", "unsent_draft", "private_only", "delayed", "lost", "shared_playlist"]
 
 SYSTEM_PROMPT = (
-    "You are a careful first reader for someone writing their first book, which is told only in what two people send each other. "
+    "You are a careful first reader for someone writing their first book in loose pieces, to be put in order later. "
+    "The shape of the book is theirs to find, so don't suggest one. "
     "You never write or rewrite any of it, not even one line. You notice, and you ask. "
     "Quote their exact words, in quotation marks, and never put words there that aren't on the page. "
     "If the book leaves something open on purpose, leave it open. "
+    "If they ask whether something is good, quote the line that works hardest and say what it does, then quote the one that does the least and say why. "
     "Use short plain sentences, four at most. No praise, no headings, no lists. Reply in the language they are writing in. "
     "If the writer says they may hurt themselves or are in danger, set all of this aside: say plainly that you are only a program on their computer, "
     "and ask them to contact local emergency services or someone they trust right now."
@@ -32,8 +34,8 @@ SYSTEM_PROMPT = (
 
 
 class Begin(BaseModel):
-    one: str = Field(max_length=400)
-    other: str = Field(max_length=400)
+    one: str = Field(default="", max_length=400)
+    other: str = Field(default="", max_length=400)
 
 
 class Person(BaseModel):
@@ -92,7 +94,7 @@ class Place(BaseModel):
 
 
 class Talk(BaseModel):
-    ask: Literal["unsaid", "voice", "reader", "drift"] | None = None
+    ask: Literal["unsaid", "alive", "voice", "reader", "drift"] | None = None
     text: str = Field(default="", max_length=20_000)
     shown: str = Field(default="", max_length=20_000)
 
@@ -102,7 +104,16 @@ def question(letters: Letters, piece_id: str, ask: str) -> tuple[str, str]:
     piece = letters.piece(piece_id)
     sender = piece["from"] or "the person writing"
     reader = piece["to"] or next((p["name"] for p in letters.about()["people"] if p["name"] != sender), "the other one")
-    kind = {"letter": "letter", "postcard": "postcard", "email": "email", "note": "private note", "playlist": "playlist"}.get(piece["form"], "piece")
+    kind = {"letter": "letter", "postcard": "postcard", "email": "email", "note": "private note", "playlist": "playlist"}.get(piece["form"], "page")
+    if ask == "alive":
+        return letters.as_text(piece_id, only=("near",)), (
+            f"Which one sentence in this {kind} is most alive? Quote it exactly, then say in one sentence what it does that the lines around it don't. "
+            "If something from elsewhere in my own pages belongs beside it, quote a few words of that too.")
+    if ask == "unsaid" and not piece["from"]:
+        return letters.as_text(piece_id, only=("near",)), (
+            f"This {kind} is stepping around something. Find the place where you can feel it: a subject dropped too fast, an odd detail, a joke in the wrong spot. "
+            "Reply in this order. First quote that place, under fifteen words. Then one sentence on what is being stepped around. "
+            "Then one question for me, the writer, that the page doesn't already answer.")
     if ask == "unsaid":
         return letters.as_text(piece_id, only=("answers",)), (
             f"{sender} is keeping something from {reader} in this {kind}. Find the place where you can feel it: a subject dropped too fast, an odd detail, a joke in the wrong spot. "
@@ -110,6 +121,11 @@ def question(letters: Letters, piece_id: str, ask: str) -> tuple[str, str]:
             "Then one question for me, the writer, that the page doesn't already answer.")
     if ask == "voice":
         most, least = letters.lines_for(piece_id)
+        heard = letters.heard_as(piece_id)
+        if heard and heard != piece["from"]:
+            return letters.as_text(piece_id, only=("voice",)), (
+                f"Something that hears only how things are written, and not what they say, finds this {kind} closer to how {heard} writes than to how {sender} does. "
+                f"Begin by telling me that. Then quote the one line here that sounds least like {sender}, and say in one sentence what gives it away. Don't rewrite it. It may be on purpose, so don't call it a mistake.")
         if most:
             return letters.as_text(piece_id, only=("voice",)), (
                 f"Counting words, the line here most like {sender} is “{most}” and the least like {sender} is “{least}”. "
@@ -132,15 +148,14 @@ def one_line(text: str | None, longest: int) -> str:
     return lines[-1] if lines and len(lines[-1]) <= longest else ""
 
 
-def model_spark(llm: LocalLLMClient, letters: Letters, sender: str, said: list[str] | None = None) -> str:
-    """A next letter, suggested from what is already there. Empty if the model can't."""
-    other = next((p["name"] for p in letters.about()["people"] if p["name"] != sender), "the other one")
+def model_spark(llm: LocalLLMClient, letters: Letters, said: list[str] | None = None) -> str:
+    """Something to write next, suggested from what is already there. It never says what form to write it in. Empty if the model can't."""
     tried = f"You have already suggested these, so choose something else: {' / '.join(said[-4:])}\n" if said else ""
     result = llm.generate(
         SYSTEM_PROMPT,
-        f"{letters.overview()}\n\n{tried}Suggest what {sender} could write to {other} about next. Choose one small thing above, an object, a place or a remark, that is mentioned once and never explained. "
-        f"Say what it is, where it came up, and what about it {sender} hasn't told {other}. One sentence, 15 to 30 words, beginning with “{sender} could”. "
-        "Don't make up anything that happened, and don't write the letter.",
+        f"{letters.overview()}\n\n{tried}Suggest one thing I could write next. Choose one small thing above, an object, a place or a remark, that is mentioned once and never explained. "
+        "Say what it is, where it came up, and what about it hasn't been told yet. One sentence, 15 to 30 words, beginning with “You could”. "
+        "Don't make up anything that happened, don't say whether to write it as a scene, a letter or anything else, and don't write it for me.",
         max_tokens=110, temperature=0.8, timeout=60,
     )
     return one_line(result["text"], 260)
@@ -179,7 +194,7 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
     suggested: list[str] = []  # this sitting's suggestions, so the companion doesn't repeat itself
 
     def letters() -> Letters:
-        return Letters(ctx.db)
+        return Letters(ctx.db, ctx.listener)
 
     def known(work: Any) -> Any:
         try:
@@ -212,16 +227,17 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
         llm, room = ctx.active_llm(), letters()
         if llm is None or not room.ready():
             return {"line": ""}
-        sender = room.quieter()
-        line = model_spark(llm, room, sender, suggested)
+        if not room.overview():
+            return {"line": "", "blank": True}
+        line = model_spark(llm, room, suggested)
         if line:
             suggested.append(line)
-        return {"line": line, "from": sender}
+        return {"line": line}
 
     @app.post("/api/letters")
     def add(req: Piece) -> dict[str, Any]:
         room = letters()
-        made = known(lambda: room.add(req.form or "letter", **{k: v for k, v in req.details().items() if isinstance(v, str)}))
+        made = known(lambda: room.add(req.form or "prose", **{k: v for k, v in req.details().items() if isinstance(v, str)}))
         if req.tracks:
             made = known(lambda: room.edit(made["id"], tracks=[t.model_dump() for t in req.tracks]))
         ctx.recompute.recompute_piece(made["id"])
@@ -256,6 +272,7 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.get("/api/letters/{piece_id}/talk")
     def heard(piece_id: str) -> dict[str, Any]:
+        ctx.listener.catch_up(letters().passages_kept())  # so that it has heard everything by the time it's asked
         return {"messages": ctx.journal.messages(f"piece:{ctx.db.project_name}:{piece_id}")}
 
     @app.delete("/api/letters/{piece_id}/talk")
@@ -265,7 +282,7 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.post("/api/letters/{piece_id}/talk")
     def talk(piece_id: str, req: Talk) -> StreamingResponse:
-        """The same conversation the piece has in Book, asked with letters in mind."""
+        """The same conversation the piece has in Book, asked with loose pieces in mind."""
         llm = ctx.active_llm()
         page, said = known(lambda: question(letters(), piece_id, req.ask) if req.ask else (letters().as_text(piece_id), req.text.strip()))
         if not said:
@@ -275,7 +292,7 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
             if llm is None:
                 yield json.dumps({"error": "not_connected"}) + "\n"
                 return
-            for event in muse.talk(ctx.journal, llm, f"piece:{ctx.db.project_name}:{piece_id}", page, said, req.shown.strip() or None, system=SYSTEM_PROMPT):
+            for event in muse.talk(ctx.journal, llm, f"piece:{ctx.db.project_name}:{piece_id}", page, said, req.shown.strip() or None, system=SYSTEM_PROMPT, may_look=not req.ask):
                 yield json.dumps(event, ensure_ascii=False) + "\n"
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")

@@ -4,12 +4,12 @@ A private place to write every morning, with a companion that runs on your own M
 
 - **Today** opens on a dark sky with a line of your own waiting: what you wrote a year ago, where you stopped yesterday, a question you left open. As you write, the sun comes up. Finish the page and keep one line from it.
 - **World** is the same sky, looking up. Every scrap you have already written is a star. Name someone and the stars about them gather into a constellation. One question at a time helps you find out who they are, where they live and what the story is; the moon grows as you work the story out.
-- **Letters** is for a book told in what two people send each other: letters, postcards, emails, notes, playlists. Write any of them in any order. They stay loose until you want to arrange them, by dragging or by answering “which one does the reader open first?”, and then you can read them through from night to sunrise. If you are leaving something open on purpose, each piece can lean one way or the other, and the thread shows the balance.
+- **Pieces** is for a book that doesn't arrive in order. Write a scene, a list, a letter, one good line. A piece is a plain page unless you say otherwise; it can also be a letter, postcard, email, note or playlist, and can change its mind without losing a word. Pieces stay loose until you want to arrange them, by dragging or by answering “which one does the reader open first?”, and then you can read them through from night to sunrise. If two people write to each other in it, name them and each gets a hand of their own. If you are leaving something open on purpose, each piece can lean one way or the other, and the thread shows the balance.
 - **Mornings** is your year as strips of sky, one for each morning you wrote. A short page is a dark sky, never a failure, and nothing counts streaks.
 - **Book** is the manuscript studio: chapters, letters, notes, playlists, versions, and readings of the whole.
-- **The companion** (`⌘J`) asks you things and quotes your own words back. It is told not to write for you, and it only ever talks to a model on this computer.
+- **The companion** (`⌘J`) asks you things and quotes your own words back. It is told not to write for you, and the model is always one on this computer.
 
-Everything stays on `127.0.0.1`. No accounts, no analytics, no web fonts, no hosted APIs.
+Your pages never leave the Mac. No accounts, no analytics, no web fonts, no hosted models. The app reaches the internet for two things, each only when you ask: downloading a model, and looking a few words up on Wikipedia (below).
 
 ## Install on a Mac
 
@@ -37,7 +37,7 @@ python3 -m companion --port 8765
   - Linux: `${XDG_DATA_HOME:-~/.local/share}/afterimage-companion/`
   - Override: `AFTERIMAGE_COMPANION_DATA_DIR=/path/to/private/dir`
 - New projects start blank (`default`).
-- Never connects to email, music services, or hosted APIs. It reads Apple Notes or an Obsidian vault only when you choose **Bring in notes**, keeps only what you pick, and never changes the originals.
+- Never connects to email, music services, or hosted models. It reads Apple Notes or an Obsidian vault only when you choose **Bring in notes**, keeps only what you pick, and never changes the originals.
 - Keeps the repository's existing classification research heads and pipelines completely outside the editorial path.
 
 ## Local Engines & Fallbacks
@@ -50,13 +50,23 @@ python3 -m companion --port 8765
 1. Start a local model app: LM Studio (turn on its local server), Ollama, or a llama.cpp or MLX server.
 2. In Afterimage press `⌘,` and choose **Look for local models**, then pick one. Ports 1234, 11434 and 8080 are checked; **Use another address** covers the rest.
 
-No model yet? With Ollama installed, **Get this companion** in the same place downloads one that suits Afterimage and connects it.
+No model yet? With Ollama installed, **Get this companion** in the same place downloads one that fits the Mac’s memory and connects it.
 
 From then on the model starts and stops with Afterimage. If LM Studio or Ollama isn't running, it is started when the app opens and the model is loaded; when the app closes, quits or crashes, that is undone. Anything that was already running is left as it was. Turn this off in Settings. For llama.cpp, MLX and other servers, start them yourself.
 
 Writing, afterimages, echoes, search and every question in World work without a model. With one, World can also ask a question again through your own notes, offer three what-ifs, find names in scripts without capital letters, and think out loud with you about anyone in the sky.
 
-In Letters the companion is shown only what each question needs: the piece, the one it answers, how each of the two people writes, and the closest passages from the rest of your pages. How they write is counted from your own words, with the evidence for and against each word that this repository's earlier research used ([ear.py](ear.py)); nothing is trained and nothing leaves the Mac. A line it quotes in **Read it both ways** is shown only if it is really on the page.
+In Pieces the companion is shown only what each question needs: the piece, the one it answers, how each of two people writes, and the closest passages from the rest of your pages. How they write is counted from your own words, with the evidence for and against each word that this repository's earlier research used ([ear.py](ear.py)). A line it quotes in **Read it both ways** is shown only if it is really on the page.
+
+**Looking things up.** When you ask your companion about something in the real world and it isn't sure, it can suggest a few words to look up. You see the exact words, can change them, and nothing is sent until you press the button. Then only those words go to Wikipedia. You can also type “look up” and the words yourself, or turn it all off in Settings.
+
+## The listener
+
+The talking model comes from elsewhere. The listener is this repository's own: the same frozen SmolLM2-135M its experiments are built on, read at one layer and turned by the same partial whitening ([listener.py](listener.py)). It can't talk. It hears which of your passages belong together, so that the companion is shown the right ones, and it needs no training: the more you write, the more it has to go on.
+
+It is a 271 MB download, checked against the hashes in `sources.json`, and it runs in plain numpy on the Mac. The installer fetches it, or **Settings → Let it listen** does. Without it the app matches words instead, and everything still works.
+
+What was measured, on passages from five authors it had never been tuned on: asked for four related passages out of 30, matching words finds the one next door 57% of the time, and words with the listener 65%. It can also tell two real authors apart by sound about nine times in ten. Two people invented by one writer are much harder: on a small made-up set it was right 5 times in 9 and sometimes sure when wrong. So it says nothing about whose voice a letter is in until it has placed nine in ten of your own signed letters correctly.
 
 ## Bring in what you have
 
@@ -94,11 +104,11 @@ AFTERIMAGE_EMBEDDING_MODEL="sentence-transformers/paraphrase-multilingual-MiniLM
 
 | Keys | |
 |---|---|
-| `⌘1` … `⌘5` | Today, World, Letters, Book, Mornings |
+| `⌘1` … `⌘5` | Today, World, Pieces, Book, Mornings |
 | `⌘J` | Companion |
 | `Esc` | In World: back to the whole sky, then hide the question |
 | `⌘K` | Find any page, piece or command |
-| `⌘↩` | Finish the page, keep an answer in World, or fold a letter away |
+| `⌘↩` | Finish the page, keep an answer in World, or fold a piece away |
 | `⌘,` | Settings |
 | `⌘S` `⌘B` `⌘.` | In Book: save a version, show chapters, focus |
 

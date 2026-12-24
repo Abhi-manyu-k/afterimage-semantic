@@ -1,4 +1,4 @@
-"""Tests for Letters, for how the companion hears two voices, and for how it speaks to a local model. All text is invented."""
+"""Tests for Pieces, for how the companion hears two voices, and for how it speaks to a local model. All text is invented."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from companion.app import create_app
 from companion.db import CompanionDB
 from companion.ear import SURE, Voice, closest, describe_voice, passages, two_lines
 from companion.io_formats import export_lossless_json, import_lossless_json
-from companion.letters import SPARKS, Letters, named
+from companion.letters import OPEN_SPARKS, SPARKS, Letters, named
 from companion.letters_api import model_spark, question, two_doors
 from companion.llm import READS, LocalLLMClient
 from companion.muse import build_messages
@@ -31,7 +31,50 @@ class LettersTest(Base):
     def order(self, room: Letters) -> list[str]:
         return [p["title"] or p["body"] for p in room.pieces()[0]]
 
-    def test_two_people_and_nothing_else_are_needed_to_begin(self) -> None:
+    def test_a_book_can_begin_with_nobody_in_it_and_two_people_can_come_later(self) -> None:
+        room = Letters(CompanionDB("default", data_dir=self.dir))
+        room.begin()
+        self.assertTrue(room.ready())
+        page = room.add("prose", body="A room, before anyone walks in.")
+        self.assertEqual((page["form"], page["from"], page["to"]), ("prose", "", ""))
+        letter = room.add("letter", **{"from": "Oda", "to": "the harbour"})
+        self.assertEqual((letter["from"], letter["to"]), ("Oda", "the harbour"))
+        waved: list[str] = []
+        while spark := room.next_spark(waved):
+            self.assertNotIn("{", spark["line"] + spark["why"])
+            waved.append(spark["key"])
+        self.assertEqual(len(waved), len(OPEN_SPARKS))
+        room.change(people=[{"name": ""}, {"name": ""}])
+        self.assertEqual(room.about()["people"], [])
+        room.change(people=[{"name": "Mara", "hand": "type"}, {"name": "Idris"}], avoid="a tidy ending")
+        self.assertEqual([p["name"] for p in room.about()["people"]], ["Mara", "Idris"])
+        self.assertEqual(room.about()["avoid"], "a tidy ending")
+        # A plain page still belongs to nobody, and turning it into a letter keeps every word.
+        self.assertEqual(room.add("prose")["from"], "")
+        turned = room.edit(page["id"], form="letter", **{"from": "Mara", "to": "Idris"})
+        self.assertEqual((turned["form"], turned["body"]), ("letter", "A room, before anyone walks in."))
+
+    def test_no_way_of_writing_is_pushed(self) -> None:
+        room = self.room()
+        World(room.db).add_figure("place", "Porto")
+        kinds, forms = [], []
+        for _ in range(16):
+            spark = room.next_spark(day=3)
+            kinds.append(spark["kind"])
+            forms.append(spark["form"] or "prose")
+            room.add(forms[-1], spark=spark["key"], body="The lamp by the quay was lit again. " * 9 + "Did you keep the key?")
+        self.assertFalse(any(a == b for a, b in zip(kinds, kinds[1:])), kinds)
+        self.assertGreaterEqual(len(set(kinds)), 4)
+        self.assertGreaterEqual(forms.count("prose"), 5)
+        self.assertLessEqual(max(forms.count(f) for f in set(forms) - {"prose"}), 5)
+        # Waving things away moves on to something of another sort, too.
+        waved: list[str] = []
+        for _ in range(8):
+            waved.append(room.next_spark(waved, day=3)["key"])
+        kinds = [room.kind_of(k) for k in waved]
+        self.assertFalse(any(a == b for a, b in zip(kinds, kinds[1:])), kinds)
+
+    def test_two_people_need_two_different_names(self) -> None:
         room = Letters(CompanionDB("default", data_dir=self.dir))
         for pair in (("", "Idris"), ("Mara", " mara ")):
             with self.assertRaises(ValueError):
@@ -99,7 +142,7 @@ class LettersTest(Base):
         while spark := room.next_spark(waved):
             self.assertNotIn("{", spark["line"] + spark["why"])
             waved.append(spark["key"])
-        self.assertEqual(len(waved), len(SPARKS))
+        self.assertEqual(len(waved), len(SPARKS) + len(OPEN_SPARKS))
         letter = room.add("letter", body="It rained. Do you still have the blue key?")
         spark = room.next_spark()
         self.assertEqual((spark["line"], spark["reply_to"], spark["from"]), ("“Do you still have the blue key?”", letter["id"], "Idris"))
@@ -215,7 +258,9 @@ class ModelTest(Base):
         self.assertEqual(steps[-1], {"ready": True, "endpoint": f"{root}/v1", "model": "small:4b"})
         with mock.patch.object(keeper, "memory_gb", return_value=7.99):
             offer = keeper.suits_this_mac()
-        self.assertEqual((offer["model"], offer["memory_gb"]), (keeper.SUITS["model"], 8))
+        self.assertEqual((offer["model"], offer["memory_gb"]), ("qwen3.5:4b", 8))
+        with mock.patch.object(keeper, "memory_gb", return_value=16.0):
+            self.assertEqual(keeper.suits_this_mac()["model"], "gemma4:e4b")
 
     def test_what_the_model_is_shown_about_a_letter(self) -> None:
         room = Letters(CompanionDB("default", data_dir=self.dir))
@@ -243,10 +288,15 @@ class ModelTest(Base):
             self.assertIn("You set the tide clock", shown)
             self.assertNotIn("A mystery", shown + asked)
             self.assertIn("Idris", asked)
+        page = room.add("prose", body="Nobody signed this one.")
+        for ask in ("unsaid", "alive"):
+            shown, asked = question(room, page["id"], ask)
+            self.assertIn("Nobody signed this one.", shown)
+            self.assertNotIn("the other one", asked)
         fake = FakeModel(["One line."])
         self.addCleanup(fake.close)
         llm = LocalLLMClient(fake.url)
-        self.assertEqual(model_spark(llm, room, "Mara"), "One line.")
+        self.assertEqual(model_spark(llm, room, ["You could go on."]), "One line.")
         self.assertEqual(two_doors(llm, room, back["id"]), {"line": "", "one": "", "other": ""})
         for quoted, kept in (("You set the tide clock wrong yourself.", True), ("I never said this.", False)):
             both = FakeModel([f'LINE: "{quoted}"\n**A:** She is teasing.\nB. He is talking to himself.'])
@@ -259,13 +309,14 @@ class ModelTest(Base):
             self.assertFalse(client.get("/api/letters").json()["ready"])
             self.assertEqual(client.post("/api/letters/begin", json={"one": "Mara", "other": ""}).status_code, 400)
             client.post("/api/letters/begin", json={"one": "Mara", "other": "Idris"})
+            self.assertEqual(client.post("/api/letters", json={"body": "x"}).json()["form"], "prose")
             made = client.post("/api/letters", json={"form": "email", "sender": "Idris", "subject": "tides"}).json()
             self.assertEqual((made["from"], made["to"], made["subject"]), ("Idris", "Mara", "tides"))
             self.assertEqual(client.ask("PATCH", f"/api/letters/{made['id']}", json={"form": "postcard", "body": "Hm."}).json()["form"], "postcard")
             self.assertEqual(client.ask("PATCH", f"/api/letters/{made['id']}", json={"silence": "a while"}).status_code, 400)
             self.assertEqual(client.ask("PATCH", "/api/letters/pc_nobody", json={"body": "x"}).status_code, 404)
             placed = client.post(f"/api/letters/{made['id']}/place", json={}).json()
-            self.assertEqual((len(placed["placed"]), placed["loose"]), (1, []))
+            self.assertEqual((len(placed["placed"]), len(placed["loose"])), (1, 1))
             self.assertTrue(client.get("/api/world").json()["letters"])
             self.assertTrue(any(line["kind"] == "letter" for line in client.get("/api/today/2031-04-02").json()["afterimages"]))
             said = client.post(f"/api/letters/{made['id']}/talk", json={"ask": "voice"}).text

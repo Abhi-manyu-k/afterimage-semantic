@@ -1,10 +1,10 @@
-// The things two people send each other, drawn as themselves: letters, postcards, emails, notes, playlists.
+// Every kind of page, drawn as itself: plain pages, letters, postcards, emails, notes, playlists.
 // Every size is in em, so the same sheet is a page to write on, something to read, or a small thing in a pile.
 import { picture } from "./sky.js";
 import { esc } from "./util.js";
 
-export const FORMS = { letter: "Letter", postcard: "Postcard", email: "Email", note: "Note", playlist: "Playlist" };
-export const A_FORM = { letter: "a letter", postcard: "a postcard", email: "an email", note: "a note", playlist: "a playlist", prose: "a page" };
+export const FORMS = { prose: "Page", letter: "Letter", postcard: "Postcard", email: "Email", note: "Note", playlist: "Playlist" };
+export const A_FORM = { prose: "a page", letter: "a letter", postcard: "a postcard", email: "an email", note: "a note", playlist: "a playlist" };
 
 const TILT = (id) => { let h = 7; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 export const firstWords = (p, most = 64) => {
@@ -49,15 +49,15 @@ const INSIDE = {
   note: (p, mode) => `<p class="note-when">${esc([p.when, p.place].filter(Boolean).join(" · ")) || "&nbsp;"}</p>${line(p, mode, "title", "Title", "note-title")}${body(p, mode, "- a thing\n- another\nx one that's done")}`,
   playlist: (p, mode, to) => `<header><canvas class="cover" width="300" height="300"></canvas><div>${line(p, mode, "title", "Name this playlist", "list-title")}<p dir="auto">${esc([p.from && `by ${p.from}`, to && `for ${to}`].filter(Boolean).join(", "))}</p></div></header>
     <ol>${(p.tracks || []).map((t, i) => trackRow(t, i + 1, mode === "edit")).join("")}</ol>${mode === "edit" ? `<button type="button" class="track-add">Add a song</button>` : ""}${mode === "edit" || p.body ? body(p, mode, "Something to go with it, or nothing.") : ""}`,
-  prose: (p, mode) => `${line(p, mode, "title", "Untitled", "note-title")}${body(p, mode, "Write here.")}`,
+  prose: (p, mode) => `${line(p, mode, "title", "A title, or nothing", "note-title")}${body(p, mode, "Start anywhere.")}`,
 };
 
 /** mode: "edit", "read" or "mini". */
 export function sheet(p, mode, people) {
   const el = document.createElement("div");
-  const at = people.findIndex((x) => x.name === p.from);
-  const other = p.to || (p.form !== "note" && people.length === 2 ? people[at === 0 ? 1 : 0].name : "");
-  el.className = `sheet ${p.form} ${mode} ${at === 1 ? "other" : at === 0 ? "one" : "someone"} hand-${people[at]?.hand || "print"}${p.arrived === "unsent_draft" ? " unsent" : ""}`;
+  const at = p.form === "prose" ? -1 : people.findIndex((x) => x.name === p.from);
+  const other = p.to || (!["note", "prose"].includes(p.form) && people.length === 2 ? people[at === 0 ? 1 : 0].name : "");
+  el.className = `sheet ${p.form} ${mode} ${at === 1 ? "other" : at === 0 ? "one" : "someone"} hand-${people[at]?.hand || (["letter", "postcard"].includes(p.form) ? "pen" : "print")}${p.arrived === "unsent_draft" ? " unsent" : ""}`;
   el.dataset.id = p.id;
   el.style.setProperty("--turn", `${((TILT(p.id) % 100) / 100 - 0.5) * 5}deg`);
   el.innerHTML = (INSIDE[p.form] || INSIDE.prose)(p, mode, other);

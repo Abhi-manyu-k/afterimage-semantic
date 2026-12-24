@@ -118,19 +118,34 @@ def passages(text: str, size: int = 45) -> list[str]:
     return [p for p in out if len(p.split()) >= 4]
 
 
-def closest(query: str, kept: list[tuple[str, str]], most: int = 4) -> list[tuple[str, str]]:
-    """The passages nearest to this one, out of (where it is from, text). Nothing, when nothing is truly near."""
+def _spread(values: list[float]) -> list[float]:
+    """How far each value stands from the others."""
+    middle = sum(values) / len(values)
+    width = math.sqrt(sum((v - middle) ** 2 for v in values) / len(values))
+    return [(v - middle) / width if width > 1e-9 else 0.0 for v in values]
+
+
+def closest(query: str, kept: list[tuple[str, str]], most: int = 4, alike: list[float | None] | None = None) -> list[tuple[str, str]]:
+    """The passages nearest to this one, out of (where it is from, text). Nothing, when nothing is truly near.
+
+    `alike` is what the listener made of each one. Shared words and shared meaning count the same: together they find
+    a neighbouring passage more often than either does alone."""
     if not kept or not query.strip():
         return []
     vectors = [_extract_lexical_terms(text) for _, text in kept]
     seen = Counter(term for v in vectors for term in v)
     weigh = lambda terms: {k: (1 + math.log(v)) * (math.log((len(kept) + 1) / (seen[k] + 1)) + 1) if v >= 1 else v for k, v in terms.items()}
     mine = weigh(_extract_lexical_terms(query))
-    ranked = sorted(((_cosine_sparse(mine, weigh(v)), i) for i, v in enumerate(vectors)), reverse=True)
+    words = [_cosine_sparse(mine, weigh(v)) for v in vectors]
+    means = _spread([a if a is not None else 0.0 for a in alike]) if alike and None not in alike else [0.0] * len(kept)
+    shared = _spread(words) if any(means) else words
+    ranked = sorted(((shared[i] + means[i], i) for i in range(len(kept))), reverse=True)
     out: list[tuple[str, str]] = []
-    for score, i in ranked:
-        if score < 0.06 or len(out) == most:
+    for _, i in ranked:
+        if len(out) == most:
             break
+        if words[i] < 0.06 and means[i] < 1.5:
+            continue
         if sum(where == kept[i][0] for where, _ in out) < 2:
             out.append(kept[i])
     return out

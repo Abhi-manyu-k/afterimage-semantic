@@ -18,6 +18,7 @@ from .io_formats import export_lossless_json, export_readable_markdown
 from .journal import parse_day
 from .letters import Letters
 from .llm import chat_models, discover_servers
+from .lookup import look_up
 from .world import World
 
 if TYPE_CHECKING:
@@ -49,6 +50,7 @@ class AppSettingsUpdate(BaseModel):
     face: Literal["serif", "sans", "mono"] | None = None
     size: int | None = Field(default=None, ge=15, le=34)
     llm_with_app: bool | None = None
+    lookups: Literal["ask", "off"] | None = None
 
 
 class ConnectRequest(BaseModel):
@@ -64,6 +66,10 @@ class StartRequest(BaseModel):
 class ToBookRequest(BaseModel):
     text: str = Field(min_length=1)
     title: str = ""
+
+
+class LookUpRequest(BaseModel):
+    words: str = Field(max_length=400)
 
 
 class SaveRequest(BaseModel):
@@ -132,10 +138,10 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         if step["kind"] == "question":
             # One open question about the book waits among the writer's own lines.
             lines.insert(min(2, len(lines)), {"kind": "world", "date": "", "line": step["question"], "label": f"Still open about {step['about']}", "owner": step["owner"]})
-        letters = Letters(ctx.db)
+        letters = Letters(ctx.db, ctx.listener)
         spark = letters.next_spark()
         if spark:
-            lines.insert(min(1, len(lines)), {"kind": "letter", "date": "", "line": spark["line"], "label": f"A letter {spark['from']} could write"})
+            lines.insert(min(1, len(lines)), {"kind": "letter", "date": "", "line": spark["line"], "label": "Something you could write"})
         return {
             "day": journal.get_day(day),
             "letters": letters.ready(),
@@ -200,7 +206,7 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
             if llm is None:
                 yield json.dumps({"error": "not_connected"}) + "\n"
                 return
-            for event in muse.talk(journal, llm, scope, page, ask, req.shown.strip() or None):
+            for event in muse.talk(journal, llm, scope, page, ask, req.shown.strip() or None, may_look=not req.ask):
                 yield json.dumps(event, ensure_ascii=False) + "\n"
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")
@@ -276,7 +282,7 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.get("/api/settings")
     def get_settings() -> dict[str, Any]:
-        return {"settings": journal.settings(), "model": model_state(), "data_dir": str(ctx.data_dir)}
+        return {"settings": journal.settings(), "model": model_state(), "data_dir": str(ctx.data_dir), "listener": ctx.listener.state()}
 
     @app.patch("/api/settings")
     def patch_settings(req: AppSettingsUpdate) -> dict[str, Any]:
@@ -304,6 +310,23 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         """Download the companion that suits this Mac. Ollama does the downloading and must be awake."""
         model = keeper.suits_this_mac()["model"]
         return StreamingResponse((json.dumps(step) + "\n" for step in keeper.fetch(model)), media_type="application/x-ndjson")
+
+    @app.post("/api/listener/fetch")
+    def fetch_listener() -> StreamingResponse:
+        """Download the small model that listens (see listener.py). It is checked byte for byte."""
+        return StreamingResponse((json.dumps(step) + "\n" for step in ctx.listener.fetch()), media_type="application/x-ndjson")
+
+    @app.post("/api/lookup")
+    def lookup(req: LookUpRequest) -> dict[str, Any]:
+        """Send these words, and only these, to Wikipedia. The page calls this when the writer clicks."""
+        if journal.settings()["lookups"] != "ask":
+            raise HTTPException(status_code=403, detail="Looking things up is turned off in Settings.")
+        try:
+            return look_up(req.words)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ConnectionError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.post("/api/companion/connect")
     def connect(req: ConnectRequest) -> dict[str, Any]:

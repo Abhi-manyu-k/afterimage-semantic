@@ -21,7 +21,7 @@
     <nav id="rooms" aria-label="Rooms">
       <a href="#today" data-room="today">Today</a>
       <a href="#world" data-room="world">World</a>
-      <a href="#letters" data-room="letters">Letters</a>
+      <a href="#letters" data-room="letters">Pieces</a>
       <a href="#book" data-room="book">Book</a>
       <a href="#mornings" data-room="mornings">Mornings</a>
     </nav>
@@ -158,16 +158,17 @@
       </div>
     </section>
 
-    <section id="letters" class="room" aria-label="Letters" data-view="loose">
+    <section id="letters" class="room" aria-label="Pieces" data-view="loose">
       <form id="letters-begin">
-        <h1>Two people, writing to each other.</h1>
-        <p>Write any letter you like, in any order. Nothing needs a chapter, and what comes first can wait until you know.</p>
+        <h1>Write it in pieces.</h1>
+        <p>A scene, a list, a letter, one good line. In any order, in any shape. Nothing needs a chapter, and what comes first can wait until you know.</p>
         <div class="begin-names">
-          <label>One of them<input id="begin-one" type="text" dir="auto" autocomplete="off" spellcheck="false" required placeholder="a name" /></label>
-          <label>The other<input id="begin-other" type="text" dir="auto" autocomplete="off" spellcheck="false" required placeholder="an initial" /></label>
+          <label>One of them<input id="begin-one" type="text" dir="auto" autocomplete="off" spellcheck="false" placeholder="a name" /></label>
+          <label>The other<input id="begin-other" type="text" dir="auto" autocomplete="off" spellcheck="false" placeholder="an initial" /></label>
         </div>
-        <p>Whatever you call them for now. You can change it later, everywhere at once.</p>
+        <p class="begin-later">Whatever you call them for now. You can change it later, everywhere at once.</p>
         <button class="guide-button primary" type="submit">Begin</button>
+        <button id="begin-two" class="guide-button plain" type="button">Two people write to each other in it</button>
         <button id="begin-file" class="guide-button plain" type="button">Open a saved book…</button>
       </form>
 
@@ -176,11 +177,11 @@
           <h1 id="spark-line" dir="auto"></h1>
           <p id="spark-why" dir="auto"></p>
           <div id="spark-actions">
-            <button id="spark-write" class="guide-button primary" type="button">Write a letter</button>
+            <button id="spark-write" class="guide-button primary" type="button">Write it</button>
             <button id="spark-other" class="guide-button plain" type="button">Something else</button>
             <button id="spark-ask" class="guide-button plain echo" type="button">Ask my companion</button>
           </div>
-          <div id="spark-forms">Or just start</div>
+          <div id="spark-forms">Or as</div>
         </div>
         <div id="pile"></div>
       </div>
@@ -217,8 +218,8 @@
       <footer id="letter-bar"><span id="letter-count"></span><span id="letter-state" role="status"></span><button id="letter-back" class="guide-button glass" type="button">Fold it away <kbd data-keys="⌘↩"></kbd></button></footer>
       <aside id="letter-margin" aria-label="Companion" inert><button id="letter-margin-close" class="icon" type="button" aria-label="Close companion"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button><div id="letter-talk"></div></aside>
 
-      <nav id="letters-views" aria-label="Your letters"><button type="button" value="loose">Loose<span id="views-loose"></span></button><button type="button" value="order">In order<span id="views-order"></span></button><button type="button" value="read">Read</button></nav>
-      <button id="letters-about-open" type="button">About these two</button>
+      <nav id="letters-views" aria-label="Your pieces"><button type="button" value="loose">Loose<span id="views-loose"></span></button><button type="button" value="order">In order<span id="views-order"></span></button><button type="button" value="read">Read</button></nav>
+      <button id="letters-about-open" type="button">About this book</button>
     </section>
 
     <section id="book" class="room" aria-label="Book">
@@ -519,6 +520,8 @@
         <button id="model-off" class="button hidden" type="button">Turn companion off</button>
       </div>
       <div id="model-with-app" class="set-row hidden"><span>Start and stop the model with Afterimage</span><div class="choice" data-setting="llm_with_app"><button type="button" value="true">Yes</button><button type="button" value="false">No</button></div></div>
+      <div class="set-row"><span>Look things up when it isn't sure</span><div class="choice" data-setting="lookups"><button type="button" value="ask">Ask me first</button><button type="button" value="off">Never</button></div></div>
+      <p class="set-why">It suggests a few words, and you can change them. Only those words go to Wikipedia, and only when you click.</p>
       <details>
         <summary>Use another address</summary>
         <form id="model-manual">
@@ -537,6 +540,12 @@
       <div class="set-row"><span>Text size</span><div class="choice" data-setting="size"><button type="button" value="18">Small</button><button type="button" value="21">Medium</button><button type="button" value="24">Large</button><button type="button" value="28">Largest</button></div></div>
     </section>
     <section>
+      <h3>Listener</h3>
+      <p id="listener-status"></p>
+      <progress id="listener-bar" class="hidden" max="1" value="0" aria-label="Downloading the listener"></progress>
+      <div class="set-buttons"><button id="listener-get" class="button hidden" type="button">Let it listen</button></div>
+    </section>
+    <section>
       <h3>Your writing</h3>
       <p>Everything is kept on this Mac, with a safety copy made each day you open the app.</p>
       <p><code id="data-dir"></code></p>
@@ -553,17 +562,18 @@
     </footer>
   </dialog>
 
-  <dialog id="letters-about" aria-label="About these two">
+  <dialog id="letters-about" aria-label="About this book">
     <form>
-      <header><h2>About these two</h2><button id="about-close" class="icon" type="button" aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></header>
+      <header><h2>About this book</h2><button id="about-close" class="icon" type="button" aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></header>
+      <div id="about-why"><label>Do two people write to each other in it?</label><p class="about-why">Only if they do. Name them and each gets a hand of their own. Everything else works without them.</p></div>
       <div id="about-people"></div>
       <label for="about-question">What are you leaving open?</label>
       <p class="about-why">Something the reader should never be told for certain. Each page can then say which way it leans, so you can keep the balance.</p>
       <input id="about-question" type="text" dir="auto" autocomplete="off" placeholder="Did the second letter ever arrive?" />
       <div class="about-ways"><input id="about-one" type="text" dir="auto" autocomplete="off" aria-label="One way to read it" placeholder="One way: it did" /><input id="about-other" type="text" dir="auto" autocomplete="off" aria-label="The other way to read it" placeholder="The other: it didn't" /></div>
       <label for="about-avoid">What should this never turn into?</label>
-      <p class="about-why">Another book, an ending you don't want, a tone. Your companion keeps it in mind, and will tell you if a page drifts that way.</p>
-      <textarea id="about-avoid" rows="3" dir="auto"></textarea>
+      <p class="about-why">Another book, an ending you don't want, a tone. Your companion can then tell you, beside any page, whether it is drifting.</p>
+      <textarea id="about-avoid" rows="2" dir="auto"></textarea>
       <div class="set-buttons"><button class="button primary" type="submit">Save</button></div>
     </form>
   </dialog>

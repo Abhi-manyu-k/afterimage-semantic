@@ -1,5 +1,5 @@
-"""Letters: a book written out of order. Letters, postcards, emails, notes and playlists between two
-people are written loose, in any order, and arranged afterwards.
+"""Pieces (called letters in the code and the database): a book written out of order. Plain pages, letters, postcards, emails,
+notes and playlists are written loose, in any order, and arranged afterwards. Two people may write to each other in them.
 
 Every piece is an ordinary piece of the open book, so Read as, Two ways and every export work on it too.
 Nothing here writes prose. It keeps, arranges, and offers one thing to write next."""
@@ -7,6 +7,7 @@ Nothing here writes prose. It keeps, arranges, and offers one thing to write nex
 from __future__ import annotations
 
 from collections import Counter
+from datetime import date
 from typing import Any
 
 from .db import LOOSE_ORDER, CompanionDB
@@ -25,7 +26,7 @@ CREATE TABLE IF NOT EXISTS letter_notes (
 );
 """
 
-FORMS = {"letter": "letter", "postcard": "letter", "email": "email", "note": "note", "playlist": "playlist"}
+FORMS = {"prose": "prose", "letter": "letter", "postcard": "letter", "email": "email", "note": "note", "playlist": "playlist"}
 NAMED = {"letter": "a letter", "postcard": "a postcard", "email": "an email", "note": "a note", "playlist": "a playlist", "prose": "a page"}
 SILENCES = ("", "same-day", "days", "weeks", "months", "a-year", "years")
 HANDS = ("pen", "quick", "type", "print")
@@ -35,9 +36,32 @@ DETAILS = {
     "title": "title", "body": "body", "subject": "subject", "from": "displayed_sender", "to": "addressee",
     "place": "city", "when": "written_time_label", "arrived": "delivery_status", "reply_to": "reply_to_piece_id",
 }
+CLEAR = 0.2  # how much closer to one voice than the other before saying so
+PROOF = 10  # signed letters the listener has to be tried on first, and it has to know nearly all of them
 NEVER_READ = {"unsent_draft", "private_only", "lost"}
 
-# key, form, what to write, why it is worth writing. {a} writes; {b} would read it.
+# Ways in that suit any book and ask for no form at all: a scene, a poem, a list, one line. key, what to write, why.
+OPEN_SPARKS: tuple[tuple[str, str, str], ...] = (
+    ("o-room", "A room in this book, before anyone walks in.", "Stay until you notice the thing that shouldn't be there."),
+    ("o-overheard", "Something you overheard this week, said by someone in the book instead.", "Real talk is stranger than invented talk. Borrow it."),
+    ("o-hands", "Somebody making something with their hands while they talk.", "People say more when they're looking at something else."),
+    ("o-one", "If this book could keep only one sentence, what is it today?", "You can change your mind tomorrow."),
+    ("o-table", "A meal, and who isn't eating.", "Everybody lies a little at a table."),
+    ("o-unrelated", "Something that has nothing to do with this book.", "What you write when you look away often turns out to belong."),
+    ("o-door", "Someone stands outside a door and doesn't knock.", "You don't have to know why yet. They might not either."),
+    ("o-ten", "Ten things that are true in this book. Don't stop to choose.", "The seventh is usually the interesting one."),
+    ("o-bad", "The bad version of a scene you've been putting off.", "Nobody will see it. There is usually one good line in the wreck."),
+    ("o-object", "Follow one object through three pairs of hands.", "Watch the thing, and the people come with it."),
+    ("o-funny", "The funniest thing that happens.", "Even the saddest books have one. It lets the reader trust you."),
+    ("o-walk", "The way from one place in this book to another, on foot.", "A walk gives a thought somewhere to go."),
+    ("o-last", "The last page, as it looks from here.", "You're allowed to be wrong. It gives you something to walk towards."),
+    ("o-child", "What would a child of nine say this book is about?", "They'd be right about half of it."),
+    ("o-weather", "The worst weather this book will ever have.", "Weather gives everybody the same problem and shows who they are."),
+    ("o-kind", "Somebody says no, kindly.", "Refusals are where people are most themselves."),
+    ("o-you", "A page that is just you, today. No characters.", "Your own voice is the one the others are made from."),
+    ("o-two", "Two people disagree about something very small.", "It is never about the small thing."),
+)
+# For books where two people write to each other. key, form, what to write, why. {a} writes; {b} would read it.
 SPARKS: tuple[tuple[str, str, str, str], ...] = (
     ("silence", "letter", "{a} writes for the first time in a long while, and doesn't say why now.", "Readers lean in when a letter leaves something out."),
     ("things-to-tell", "note", "A list on {a}'s phone called “things to tell {b}”.", "Nobody performs in their own notes. Let one of the items be crossed out."),
@@ -65,17 +89,22 @@ SPARKS: tuple[tuple[str, str, str, str], ...] = (
     ("forward", "email", "{a} forwards something to {b} without a word. What is it?", "What people pass on without comment is a comment."),
     ("late", "letter", "A letter of {a}'s that turns up years after it was written.", "Decide what has happened since, and don't let the letter know."),
 )
-PLACE_SPARKS: tuple[tuple[str, str, str, str], ...] = (
-    ("ears", "note", "Everything {a} can hear in {place} before six in the morning.", "Write the sounds first. The place will build itself around them."),
-    ("return", "letter", "{a} goes back to {place}, and it isn't how they left it.", "One changed thing, seen closely, does more than ten."),
-    ("small", "postcard", "The smallest true thing about {place}.", "Not the monument. The man who sells water beside it."),
-    ("way-there", "letter", "How to get to {place}, for someone who has forgotten.", "Directions are a love letter with the feeling taken out. Leave it out."),
+PLACE_SPARKS: tuple[tuple[str, str, str], ...] = (
+    ("ears", "Everything you can hear in {place} before six in the morning.", "Write the sounds first. The place will build itself around them."),
+    ("return", "Somebody goes back to {place}, and it isn't how they left it.", "One changed thing, seen closely, does more than ten."),
+    ("small", "The smallest true thing about {place}.", "Not the monument. The man who sells water beside it."),
+    ("way-there", "How to get to {place}, for someone who has forgotten.", "Directions are a love letter with the feeling taken out. Leave it out."),
 )
+_BETWEEN = {key for key, *_ in SPARKS}
+_PLACES = {key for key, *_ in PLACE_SPARKS}
 
 
 class Letters:
-    def __init__(self, db: CompanionDB):
+    """Loose pieces of any kind, put in order later. Two people may write to each other in them; nobody has to."""
+
+    def __init__(self, db: CompanionDB, listener: Any = None):
         self.db = db
+        self.listener = listener
         with db.read() as conn:
             conn.executescript(SCHEMA_SQL)
 
@@ -89,31 +118,42 @@ class Letters:
             "avoid": kept.get("avoid") or "",
             "ideas": kept.get("ideas") or [],
             "loose": kept.get("loose") or "",
+            "begun": bool(kept.get("begun") or kept.get("people")),
         }
 
     def _keep(self, about: dict[str, Any]) -> None:
         self.db.update_setting("letters", about)
 
     def ready(self) -> bool:
-        return len(self.about()["people"]) == 2
+        return self.about()["begun"]
 
-    def begin(self, one: str, other: str) -> None:
+    def begin(self, one: str = "", other: str = "") -> None:
+        """Start, with two people who write to each other or with nobody in particular."""
+        if one.strip() or other.strip():
+            self._name(one, other)
+        self._keep({**self.about(), "begun": True})
+        self.loose_chapter()
+
+    def _name(self, one: str, other: str) -> None:
         names = [" ".join(n.split())[:80] for n in (one, other)]
         if not all(names):
             raise ValueError("Give them each something to be called. An initial is enough.")
         if names[0].casefold() == names[1].casefold():
             raise ValueError("Call them two different things, so you can tell who is writing.")
-        if self.ready():
-            raise ValueError("These letters already have two people.")
-        world = World(self.db)
         about = self.about()
+        if about["people"]:
+            raise ValueError("There are two people here already.")
+        world = World(self.db)
+        known = {f["name"].casefold(): f["figure_id"] for f in world.figures() if f["kind"] == "person"}
         about["people"] = [
-            {"name": name, "hand": hand, "figure": world.add_figure("person", name)} for name, hand in zip(names, ("pen", "quick"))
+            {"name": name, "hand": hand, "figure": known.get(name.casefold()) or world.add_figure("person", name)} for name, hand in zip(names, ("pen", "quick"))
         ]
         self._keep(about)
-        self.loose_chapter()
 
     def change(self, people: list[dict[str, Any]] | None = None, open_question: dict[str, str] | None = None, avoid: str | None = None) -> None:
+        if people is not None and not self.about()["people"]:
+            if len(people) == 2 and any(p.get("name", "").strip() for p in people):
+                self._name(people[0].get("name", ""), people[1].get("name", ""))
         about = self.about()
         if open_question is not None:
             about["open"] = {k: " ".join(open_question.get(k, about["open"][k]).split())[:300] for k in ("question", "one", "other")}
@@ -207,12 +247,14 @@ class Letters:
     def add(self, form: str, **details: str) -> dict[str, Any]:
         """A new loose piece. If it answers another, it goes back the other way."""
         if form not in FORMS:
-            raise ValueError("That isn't a kind of letter.")
+            raise ValueError("That isn't a kind of page.")
         people = [p["name"] for p in self.about()["people"]]
         answering = self.piece(details["reply_to"]) if details.get("reply_to") else None
-        sender = details.get("from") or (answering["to"] if answering else "") or (self.quieter() if people else "")
-        other = next((n for n in people if n != sender), "")
-        to = details.get("to") or (answering["from"] if answering else "") or other
+        # A plain page belongs to nobody until the writer says so.
+        between = bool(people) and form != "prose"
+        sender = "" if form == "prose" else details.get("from") or (answering["to"] if answering else "") or (self.quieter() if between else "")
+        other = next((n for n in people if n != sender), "") if between else ""
+        to = "" if form == "prose" else details.get("to") or (answering["from"] if answering else "") or other
         columns = {column: details[name] for name, column in DETAILS.items() if details.get(name)}
         if form in ("note", "playlist"):
             columns.setdefault("delivery_status", "private_only" if form == "note" else "shared_playlist")
@@ -226,7 +268,7 @@ class Letters:
         if changes.get("form") is not None:
             form = changes.pop("form")
             if form not in FORMS:
-                raise ValueError("That isn't a kind of letter.")
+                raise ValueError("That isn't a kind of page.")
             self._note(piece_id, {"look": "postcard" if form == "postcard" else ""})
             self.db.update_piece_autosave(piece_id, {"form": FORMS[form]})
         columns = {column: changes[name] for name, column in DETAILS.items() if changes.get(name) is not None}
@@ -252,7 +294,7 @@ class Letters:
             chapter = order[at if at < len(order) else -1]["chapter"]
         else:
             chapters = [c for c in self.db.list_chapters() if c["chapter_id"] != loose_id]
-            chapter = (chapters[0] if chapters else self.db.create_chapter("Letters"))["chapter_id"]
+            chapter = (chapters[0] if chapters else self.db.create_chapter("Pages"))["chapter_id"]
         ids = [p["id"] for p in order if p["chapter"] == chapter]
         ids.insert(ids.index(before) if before else len(ids), piece_id)
         self.db.reorder_pieces([{"piece_id": i, "chapter_id": chapter, "piece_order": n} for n, i in enumerate(ids)])
@@ -266,6 +308,8 @@ class Letters:
     def quieter(self) -> str:
         """Whoever has written less so far."""
         people = [p["name"] for p in self.about()["people"]]
+        if not people:
+            return ""
         placed, loose = self.pieces()
         said = Counter(p["from"] for p in placed + loose)
         return min(people, key=lambda n: (said[n], people.index(n)))
@@ -275,55 +319,80 @@ class Letters:
         asked = [s.strip() for s, _, _ in split_sentences_with_spans(body) if s.strip().endswith(("?", "؟")) and len(s.split()) > 2]
         return asked[-1] if asked and len(asked[-1]) <= 200 else ""
 
-    def next_spark(self, skip: list[str] | None = None) -> dict[str, Any] | None:
-        """One thing worth writing now: a question left hanging, an idea the writer kept, or a way in."""
+    @staticmethod
+    def kind_of(key: str) -> str:
+        """What sort of suggestion a key was."""
+        if key.startswith("o-"):
+            return "open"
+        if key in _BETWEEN:
+            return "between"
+        head = key.split(":")[0]
+        return head if head in ("answer", "again", "gap") else "place" if head in _PLACES and ":" in key else "idea" if key else ""
+
+    def next_spark(self, skip: list[str] | None = None, day: int | None = None) -> dict[str, Any] | None:
+        """One thing worth writing now. It never offers the same sort of thing twice running, and it steps back from
+        whatever form the last few pieces took, so that no way of writing becomes the only one."""
         about = self.about()
-        people = [p["name"] for p in about["people"]]
-        if len(people) != 2:
+        if not about["begun"]:
             return None
+        people = [p["name"] for p in about["people"]]
         placed, loose = self.pieces()
         every = sorted(placed + loose, key=lambda p: p["made"])
-        waved = {*(skip or []), *(p["spark"] for p in every)}
+        used = {p["spark"] for p in every}
+        waved = [*(skip or [])]
+        day = date.today().toordinal() if day is None else day
         quiet = self.quieter()
+        lately = [k for k in (*(self.kind_of(p["spark"]) for p in every[-2:]), *(self.kind_of(k) for k in waved)) if k][-3:]
+        forms, last = Counter(p["form"] for p in every), [p["form"] for p in every[-3:]]
         found: list[tuple[float, dict[str, Any]]] = []
 
-        def offer(score: float, key: str, form: str, line: str, why: str, sender: str = "", **more: str) -> None:
-            if key not in waved:
-                found.append((score, {"key": key, "form": form, "line": line, "why": why, "from": sender or quiet, **more}))
+        def offer(kind: str, depth: float, key: str, form: str, line: str, why: str, sender: str = "", **more: str) -> None:
+            if key in used or key in waved:
+                return
+            score = 10.0 - depth
+            if lately:
+                score -= 40 * (kind == lately[-1]) + 16 * (kind in lately[:-1])
+            if form:
+                score -= 5 * (last[-1:] == [form] and kind != "answer") + 30 * (len(last) == 3 and set(last) == {form})
+            found.append((score, {"key": key, "kind": kind, "form": form, "line": line, "why": why, "from": sender, **more}))
+
+        def turned(items: tuple[Any, ...]) -> list[Any]:
+            """The same list, starting somewhere else each day."""
+            return [items[(i + day) % len(items)] for i in range(len(items))]
 
         for i, idea in enumerate(about["ideas"]):
-            who = people[1] if idea.get("from") == "other" else people[0] if idea.get("from") == "one" else quiet
-            names = {"a": who, "b": next(n for n in people if n != who)}
-            offer(80 - i * 0.7 + (3 if who == quiet else 0), idea["key"], idea.get("form", "letter"), _fill(idea["line"], names), _fill(idea.get("why", ""), names), who)
+            who = (people[1] if idea.get("from") == "other" else people[0] if idea.get("from") == "one" else quiet) if people else ""
+            names = {"a": who, "b": next((n for n in people if n != who), "")}
+            offer("idea", 0.2 + i * 0.3, idea["key"], idea.get("form", ""), _fill(idea["line"], names), _fill(idea.get("why", ""), names), who if idea.get("form", "prose") != "prose" else "")
+        for i, (key, line, why) in enumerate(turned(OPEN_SPARKS)):
+            offer("open", 0.5 + i * 0.3, key, "", line, why)
         answered = {p["reply_to"] for p in every}
         for i, p in enumerate(reversed(every)):
             if p["id"] in answered or p["arrived"] in NEVER_READ or p["from"] not in people or p["form"] not in ("letter", "postcard", "email") or not p["body"].strip():
                 continue
             other = next(n for n in people if n != p["from"])
-            fresh = 0 if every[-1]["reply_to"] else 12
             asked = self.last_question(p["body"])
             if asked:
-                offer(74 + fresh - i, f"answer:{p['id']}", "letter", f"“{asked}”", f"{p['from']} asked, and nobody has answered. {other} can answer, or very carefully not.", other, reply_to=p["id"])
+                offer("answer", i * 0.5, f"answer:{p['id']}", p["form"], f"“{asked}”", f"{p['from']} asked, and nobody has answered. {other} can answer, or very carefully not.", other, reply_to=p["id"])
             elif i < 6:
-                offer(66 + fresh - i, f"answer:{p['id']}", "letter", f"{other} hasn't answered “{named(p).rstrip('.')}.”", "What they leave out of the answer can be the answer.", other, reply_to=p["id"])
-        forms = Counter(p["form"] for p in every)
-        last = every[-1]["form"] if every else ""
+                offer("answer", 1.5 + i * 0.5, f"answer:{p['id']}", p["form"], f"{other} hasn't answered “{named(p).rstrip('.')}.”", "What they leave out of the answer can be the answer.", other, reply_to=p["id"])
+        names = {"a": quiet, "b": next((n for n in people if n != quiet), "")}
+        if people:
+            for i, (key, form, line, why) in enumerate(turned(SPARKS)):
+                offer("between", 1 + i * 0.3 - (bool(every) and not forms[form]), key, form, _fill(line, names), _fill(why, names), quiet)
         places = [f["name"] for f in World(self.db).figures() if f["kind"] == "place"]
-        names = {"a": quiet, "b": next(n for n in people if n != quiet)}
-        for i, (key, form, line, why) in enumerate(SPARKS):
-            offer(72 - i * 0.6 - 4 * (form == last) + 2 * (bool(every) and not forms[form]), key, form, _fill(line, names), _fill(why, names))
         for i, place in enumerate(places[:6]):
-            key, form, line, why = PLACE_SPARKS[(i + len(every)) % len(PLACE_SPARKS)]
-            offer(71 - i * 2 - 4 * (form == last), f"{key}:{place}", form, _fill(line, {**names, "place": place}), _fill(why, names), place=place)
+            key, line, why = PLACE_SPARKS[(i + len(every) + day) % len(PLACE_SPARKS)]
+            offer("place", 1.2 + i * 0.4, f"{key}:{place}", "", _fill(line, {"place": place}), why, place=place)
         if len(every) >= 3:
             for i, p in enumerate(p for p in reversed(every) if len(p["body"].split()) > 40):
-                other_form = min((f for f in FORMS if f not in (p["form"], "postcard")), key=lambda f: forms[f])
-                offer(69 - i * 3, f"again:{p['id']}", other_form, f"Take “{named(p)}” and tell it again as {NAMED[other_form]}.",
-                      "This is how a style turns up: say one thing two ways and keep whichever is more alive.", p["from"])
+                other_form = min((f for f in FORMS if f not in (p["form"], "postcard", "playlist")), key=lambda f: forms[f])
+                offer("again", 2.5 + i, f"again:{p['id']}", other_form, f"Take “{named(p)}” and tell it again as {NAMED[other_form]}.",
+                      "This is how a style turns up: say one thing two ways and keep whichever is more alive.", p["from"] if other_form != "prose" else "")
         for before, after in zip(placed, placed[1:]):
             if after["silence"] in ("months", "a-year", "years"):
-                offer(68, f"gap:{after['id']}", "letter", f"Between “{named(before)}” and “{named(after)}” there is a long silence. What did one of them almost send?",
-                      "You don't have to use it. It helps to know.", arrived="unsent_draft")
+                offer("gap", 2, f"gap:{after['id']}", "", f"Between “{named(before)}” and “{named(after)}” there is a long silence. What almost got written in it?",
+                      "You don't have to use it. It helps to know.")
         return max(found, key=lambda s: s[0])[1] if found else None
 
     # For the local model -------------------------------------------------------
@@ -341,7 +410,7 @@ class Letters:
         """What the writer has decided about the book, in their own words."""
         about = self.about()
         names = [p["name"] for p in about["people"]]
-        parts = [f"The book: {' and '.join(names)} write to each other."] if names else []
+        parts = [f"In parts of this book, {' and '.join(names)} write to each other."] if names else []
         if about["open"]["question"]:
             parts.append(f"Left open on purpose, never to be settled: {about['open']['question']}")
         world = World(self.db)
@@ -355,12 +424,45 @@ class Letters:
                 parts.append(f"The writer on {label}: " + " / ".join(" ".join(t.split())[:200] for t in said[:3]))
         return _fit(parts, limit)
 
+    def _kept(self, leave_out: tuple[str, ...] = ()) -> list[tuple[str, str]]:
+        """Every passage the writer has here, in pieces and in notes, and where it is from."""
+        placed, loose = self.pieces()
+        kept = [(f"{p['from'] + ', ' if p['from'] else ''}“{named(p)}”", t) for p in placed + loose if p["id"] not in leave_out for t in passages(p["body"])]
+        return kept + [("the writer's notes", t) for s in World(self.db).stars() for t in passages(s["body"])]
+
+    def passages_kept(self) -> list[str]:
+        return [t for _, t in self._kept()]
+
     def near(self, piece: dict[str, Any], most: int = 4) -> list[tuple[str, str]]:
         """The writer's own passages, from other pieces and from their notes, that sit closest to this one."""
+        kept = self._kept((piece["id"], piece["reply_to"]))
+        about = " ".join([piece["title"], piece["subject"], piece["place"], piece["body"][-1500:]])
+        alike = self.listener.likeness((passages(piece["body"]) or [about])[-1], [t for _, t in kept]) if self.listener and kept else None
+        return closest(about, kept, most, alike)
+
+    def heard_as(self, piece_id: str) -> str:
+        """Whose voice the listener hears in a piece, or "" when it can't be sure.
+
+        It tells two real authors apart nine times in ten, but two people made up by one writer are much harder, and there it
+        can be sure and wrong. So it is tried on the letters already signed here, each against all the others, and says
+        nothing at all until it knows nearly every one of them."""
+        names = [p["name"] for p in self.about()["people"]]
         placed, loose = self.pieces()
-        kept = [(f"{p['from'] or 'someone'}, “{named(p)}”", t) for p in placed + loose if p["id"] not in (piece["id"], piece["reply_to"]) for t in passages(p["body"])]
-        kept += [("the writer's notes", t) for s in World(self.db).stars() for t in passages(s["body"])]
-        return closest(" ".join([piece["title"], piece["subject"], piece["place"], piece["body"][-1500:]]), kept, most)
+        signed = {p["id"]: (p["from"], passages(p["body"])[:6]) for p in placed + loose if p["from"] in names and len(p["body"].split()) >= 40}
+        if not self.listener or piece_id not in signed or len(signed) <= PROOF:
+            return ""
+
+        def heard(one: str) -> str:
+            said: dict[str, list[str]] = {n: [] for n in names}
+            for other, (who, texts) in signed.items():
+                if other not in (one, piece_id):
+                    said[who] += texts
+            near = self.listener.sounds_like(signed[one][1], said)
+            best = max(near, key=lambda n: near[n]) if near else ""
+            return best if best and near[best] >= (CLEAR if one == piece_id else 0) else ""
+
+        known = [heard(one) == who for one, (who, _) in signed.items() if one != piece_id]
+        return heard(piece_id) if sum(known) >= 0.9 * len(known) else ""
 
     def as_text(self, piece_id: str, limit: int = 4400, only: tuple[str, ...] = ("answers", "book", "voices", "near")) -> str:
         """One piece, and what the companion should have in mind while reading it, as plain text.
@@ -416,7 +518,8 @@ def _fit(parts: list[str], limit: int) -> str:
 def _fill(text: str, names: dict[str, str]) -> str:
     """Put names in. A name may hold braces of its own, so this is not str.format."""
     for key, value in names.items():
-        text = text.replace(f"{{{key}}}", value)
+        # "B." at the end of a sentence needs only one full stop.
+        text = text.replace(f"{{{key}}}.", value.rstrip(".") + ".").replace(f"{{{key}}}", value)
     return text
 
 

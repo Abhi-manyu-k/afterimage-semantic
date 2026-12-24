@@ -1,5 +1,5 @@
 // Today: a page before dawn. Writing raises the sun.
-import { startLetter } from "./letters.js";
+import { startPiece } from "./letters.js";
 import { Paper } from "./paper.js";
 import { Talk, talks } from "./talk.js";
 import { $, api, attempt, countWords, esc, longDate, send, showToast, todayDate, words, unsaved } from "./util.js";
@@ -9,7 +9,7 @@ let settings = { goal: 250, light: "sunrise" };
 let day = null; // the page on screen, as last saved
 let lines = []; // earlier lines of the writer's own
 let lineAt = 0;
-let letters = false; // the book is written in letters
+let letters = false; // the book is being written in pieces
 let openingSkip = 0;
 let paper, talk;
 let saving = null;
@@ -203,7 +203,7 @@ export async function openDay(date) {
   openingSkip = 0;
   $("afterimage-bring").classList.toggle("hidden", !got.first_time);
   letters = got.letters;
-  $("select-book").textContent = letters ? "Make it a letter" : "Copy to book";
+  $("select-book").textContent = letters ? "Make it a piece" : "Copy to book";
   $("afterimage").classList.toggle("hidden", !isToday && Boolean(body.trim()));
   showLine();
   sky.setDate(date);
@@ -255,7 +255,7 @@ async function selectionToStar() {
 async function selectionToBook() {
   const { text } = paper.selection;
   hideBar();
-  if (letters) return startLetter({ body: text.trim() });
+  if (letters) return startPiece({ body: text.trim() });
   const sent = await attempt(() => send("POST", `/api/days/${day.date}/to-book`, { text }));
   if (sent) showToast(`Copied to ${sent.chapter}`, { label: "Open", run: () => goTo("book", sent.piece_id) });
 }

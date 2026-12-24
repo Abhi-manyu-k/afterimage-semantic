@@ -149,6 +149,7 @@ li:hover .track-out, .track-out:focus-visible { opacity: 1; }
 #letters-begin { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 60px 32px 14vh; gap: 12px; }
 #letters-begin h1 { font: 400 clamp(32px, 4.4vw, 54px)/1.08 var(--serif); letter-spacing: -0.024em; color: #f4f6fb; text-wrap: balance; }
 #letters-begin > p { max-width: 46ch; color: #c0c9da; font-size: 15px; text-wrap: balance; }
+#letters-begin:not(.two) :is(.begin-names, .begin-later), #letters-begin.two #begin-two { display: none; }
 .begin-names { display: flex; flex-wrap: wrap; justify-content: center; gap: 26px; margin: 30px 0 6px; }
 .begin-names label { width: 270px; padding: 18px 22px 16px; border-radius: 3px; text-align: start; color: #7a7060; background: var(--grain), #f4ecdb; box-shadow: 0 14px 40px rgba(4, 6, 18, 0.45); transform: rotate(-1.6deg); transition: transform 0.4s var(--ease); }
 .begin-names label + label { background: var(--grain), #e2e9eb; color: #66747a; transform: rotate(1.3deg); }

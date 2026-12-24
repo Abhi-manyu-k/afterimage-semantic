@@ -23,8 +23,13 @@ from urllib.parse import urlsplit
 from .config import validate_loopback_url
 
 WAKE_SECONDS = 60
-# The companion this app offers. Of four small models asked Letters' own questions, it read most closely; one half as big again did no better.
-SUITS = {"model": "qwen3.5:4b", "name": "Qwen 3.5 4B", "size_gb": 3.4}
+# The companions this app offers, the most memory first. Three were asked the questions in Letters, about the same invented pages.
+# Gemma 4 E4B read most closely, but needs too much for a Mac with 8 GB. Of those that fit, Qwen 3.5 4B says the most about
+# a page and Gemma 4 E2B mostly repeats what it was told. Qwen does misread a line now and then.
+SUITS = (
+    {"model": "gemma4:e4b", "name": "Gemma 4 E4B", "size_gb": 9.6, "needs_gb": 16},
+    {"model": "qwen3.5:4b", "name": "Qwen 3.5 4B", "size_gb": 3.4, "needs_gb": 0},
+)
 
 
 def _first(*paths: str) -> str:
@@ -58,7 +63,8 @@ def memory_gb() -> float:
 
 
 def suits_this_mac() -> dict[str, Any]:
-    return {**SUITS, "memory_gb": round(memory_gb()), "ollama": any(a["id"] == "ollama" for a in installed())}
+    memory = round(memory_gb())
+    return {**next(s for s in SUITS if memory >= s["needs_gb"]), "memory_gb": memory, "ollama": any(a["id"] == "ollama" for a in installed())}
 
 
 def fetch(model: str) -> Iterator[dict[str, Any]]:

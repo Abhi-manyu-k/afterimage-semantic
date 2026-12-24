@@ -296,7 +296,7 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
             if llm is None:
                 yield json.dumps({"error": "not_connected"}) + "\n"
                 return
-            for event in muse.talk(ctx.journal, llm, scope(figure_id), page, said, req.shown.strip() or None, system=SYSTEM_PROMPT):
+            for event in muse.talk(ctx.journal, llm, scope(figure_id), page, said, req.shown.strip() or None, system=SYSTEM_PROMPT, may_look=not req.ask):
                 yield json.dumps(event, ensure_ascii=False) + "\n"
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")

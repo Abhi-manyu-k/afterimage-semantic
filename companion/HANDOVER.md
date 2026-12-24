@@ -1,4 +1,4 @@
-# Afterimage Companion (v0.7.0) — UI & Engineering Handover
+# Afterimage Companion (v0.8.0) — UI & Engineering Handover
 
 A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
 
@@ -11,7 +11,8 @@ A private, loopback-only writing companion built inside `companion/` with isolat
   - macOS default data dir: `~/Library/Application Support/Afterimage Companion/`
   - Linux default data dir: `${XDG_DATA_HOME:-~/.local/share}/afterimage-companion/`
   - Override any platform: `AFTERIMAGE_COMPANION_DATA_DIR=/path/to/private/dir`
-- **Root research repo isolation:** Files at the repository root (`4d3f8a0`) are untouched. The old research classification modules and heads are **never imported** by `companion/`.
+- **Root research repo isolation:** Files at the repository root (`4d3f8a0`) are untouched. The old research classification modules and heads are **never imported** by `companion/`. `listener.py` and `ear.py` carry over the method, rewritten without torch.
+- **What leaves the computer:** nothing by itself. `lookup.py` sends the words in the box to Wikipedia when the button is pressed; `listener.py` and Ollama download a model when asked (the installer asks for the listener).
 - **Default project:** Every fresh data dir opens on a blank `default` project (`0` chapters, `0` pieces).
 
 ---
@@ -35,27 +36,28 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `static/app.css` | Palette, type, shell, Today, Mornings, dialogs. Two lights: `body[data-light="night"\|"day"]`. |
 | `static/book.css` | The Book room. Its older token names are mapped onto the palette at the top of the file. |
 | `static/world.css` | The World room, its panel, and the dialogs for naming and bringing notes in. |
-| `static/letters.css` | The Letters room, and every kind of paper in it. Papers are sized in `em`, so one drawing serves the page being written and the small ones in the pile. |
+| `static/letters.css` | The Pieces room (`letters` everywhere in the code), and every kind of paper in it. Papers are sized in `em`, so one drawing serves the page being written and the small ones in the pile. |
 | `static/js/main.js` | Rooms, shortcuts, the `⌘K` command list, startup. |
 | `static/js/today.js` | The daily page: saving, drafts, sunrise, caret following, selection bar, finishing, versions. |
 | `static/js/sky.js` | The sky as one WebGL shader. The date seeds its colours, so a day always looks like itself. Also draws the Mornings strips and the saved picture. `up.tilt` raises the camera from the horizon into World's night, with the Milky Way and the moon. |
 | `static/js/heavens.js` | The writer's stars and constellations on a 2D canvas over that sky: layout, camera, pointing, names, shooting stars. |
 | `static/js/city.js` | Draws the old city on the horizon once, as three rows of roofs plus lamps, and hands it to `sky.js` as a texture. The hills are the other choice in Settings. |
-| `static/js/letters.js`, `sheets.js` | The Letters room, and how each form (letter, postcard, email, note, playlist) looks. |
+| `static/js/letters.js`, `sheets.js` | The Pieces room, and how each form (page, letter, postcard, email, note, playlist) looks. |
 | `static/js/world.js` | World's guide (one question at a time) and side panel. |
 | `static/js/gather.js` | Bringing notes in. |
 | `static/js/paper.js` | A plain textarea plus a hidden twin that measures where characters sit. |
-| `static/js/talk.js` | The conversation with the local model, shared by Today, World and Book, and the state of the model as it wakes. |
+| `static/js/talk.js` | The conversation with the local model, shared by every room, the box for looking things up, and the state of the model as it wakes. |
 | `static/js/mornings.js`, `palette.js`, `settings.js`, `util.js` | As named. |
 | `static/js/book.js` | The manuscript studio. |
-| `static/fonts/` | Newsreader, Tiro Devanagari Hindi, and for Letters La Belle Aurore, Nothing You Could Do, Courier Prime and Kalam (Devanagari only), all under the SIL Open Font License (texts included). |
+| `static/fonts/` | Newsreader, Tiro Devanagari Hindi, and for Pieces La Belle Aurore, Nothing You Could Do, Courier Prime and Kalam (Devanagari only), all under the SIL Open Font License (texts included). |
 
 ### Ideas the design rests on
 - **The sun belongs to the writer, the companion is its complement.** Amber (`--sun`) marks the writer's light; blue-green (`--echo`) marks anything the past or the companion says. Keep them apart.
 - **The page is never judged.** No streaks, no red, no scores. A short morning is a dark sky.
 - **Writing clears the room.** `body.writing` fades everything but the words until the pointer moves.
 - **The companion does not write the page.** Its replies are never inserted into the text. Choosing a what-if makes it the question; the answer is still the writer's.
-- **Letters are ordinary pieces.** They live in the open book with a few extra details in `letter_notes`, so everything in Book works on them. Loose ones sit in a last chapter that is left out of the reading order.
+- **No form is the right one.** A piece starts as a plain page. Prompts mostly name no form, never come from the same sort twice running, and step back from whatever the last few pieces were (`next_spark`).
+- **Loose pieces are ordinary pieces.** They live in the open book with a few extra details in `letter_notes`, so everything in Book works on them. Loose ones sit in a last chapter that is left out of the reading order.
 - **The city says nothing.** It has no labels, nothing to click and nothing that moves except lamps. It is there to look at and forget.
 - **World asks, it does not file.** One question is on screen, always with a way to pass. Knowledge shows as light (a brighter star, a fuller moon), never as a number or a form with empty boxes.
 
@@ -77,7 +79,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 
 | File | Role |
 |---|---|
-| `companion/__init__.py` | Package version (`__version__ = "0.7.0"`). |
+| `companion/__init__.py` | Package version (`__version__ = "0.8.0"`). |
 | `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
@@ -86,9 +88,11 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/daily_api.py` | Routes for all of the above, search, model discovery, and writing exports to disk. |
 | `companion/world.py` | One book's world: scraps, figures, links and answers (`world_*` tables in the book's database), names found in the text, and `next_step()`, which picks the one thing to ask now. The questions are in `QUESTIONS`. |
 | `companion/world_api.py` | Routes for World and import, and what the model is asked there. Names from the model are kept only when they are verbatim in the notes. |
-| `companion/letters.py` | Two people, their pieces, what is loose and what is placed, what to write next (`next_spark`), and what the companion is shown (`as_text`). |
-| `companion/letters_api.py` | Routes for Letters and the questions asked of the model there. Each question names the parts of the book it needs: small models mix things up when shown more. |
+| `companion/letters.py` | The Pieces room: every piece, two people if there are any, what is loose and what is placed, what to write next (`next_spark`), and what the companion is shown (`as_text`). |
+| `companion/letters_api.py` | Routes for Pieces and the questions asked of the model there. Each question names the parts of the book it needs: small models mix things up when shown more. |
 | `companion/ear.py` | How each person writes, by evidence for and against every word they use (the scoring from the root `memory.py`, in plain Python), and the closest passages to a piece. |
+| `companion/listener.py`, `listener_turn.npy` | The repository's own model as a listener: SmolLM2-135M, layer 24, mean of unit states, partial whitening (power −0.25, as `Memory.observe`), in numpy. Keeps vectors by fingerprint in `listener/heard.sqlite3`, never words. The turn was fitted once on 530 passages from public-domain texts (NLTK's Gutenberg selection: Carroll, Burgess, the King James Bible, Whitman, Shakespeare, Milton, Blake; and US inaugural addresses) and tested on five other authors. |
+| `companion/lookup.py` | Wikipedia, only on a click, only the words shown. `hold_back` turns a streamed `LOOK UP:` line into an offer. |
 | `companion/gather.py` | Read-only import: Obsidian (only vaults listed in its own config), Apple Notes (JXA through `osascript`), files, paste. |
 | `companion/keeper.py` | Starts and stops the local model with the app. A helper process holds a pipe from the app and undoes only what it did when the pipe closes, so quitting and crashing are covered too. Started from `__main__.py` and `launch_mac.py`, never by `create_app`. |
 | `companion/models.py` | Pydantic request models for FastAPI routes. |
@@ -104,7 +108,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/io_formats.py` | Readable Markdown export (`reader` / `chronology`) and lossless JSON export/import preserving IDs, revisions, playlist duplicates/gaps/versions, uncertainty, privacy, dismissed pairs, and preference state. |
 | `companion/evaluation.py` | Generic acceptance evaluator reading external bundle + answer key outside DB, prompts, and indexes. |
 | `companion/mac/` | `launch_mac.py` (`pywebview` → chromeless Chromium app window → browser fallback, `--dry-run`), `build_mac_app.sh` (`.app` bundle builder), `install_mac.command` (one-click macOS installer), `get.sh` (the one-line install and update), `app_icon.svg`. |
-| `companion/tests/` | `test_companion.py` (20: manuscript, launcher, installer), `test_daily.py` (15: journal, companion, saving, access), `test_world.py` (21: World, import, model starting and stopping, using stand-ins) and `test_letters.py` (17: Letters, voices, what the model is shown and how it is asked). |
+| `companion/tests/` | `test_companion.py` (20: manuscript, launcher, installer), `test_daily.py` (15: journal, companion, saving, access), `test_world.py` (21: World, import, model starting and stopping, using stand-ins) `test_letters.py` (19: Pieces, voices, what the model is shown and how it is asked) and `test_listener.py` (12: the listener and looking things up, with stand-ins for both). |
 
 ---
 
@@ -122,9 +126,9 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 | Learning & Local LLM | `GET /api/learning/preferences` · `PATCH /api/learning/settings` · `POST /api/llm/test` · `POST /api/learning/compare-wordings` · `POST /api/learning/preferences/{rule_id}/action` |
 | Daily pages | `GET /api/today/{day}` · `GET /api/days` · `PUT /api/days/{day}` · `GET /api/days/{day}/snapshots` · `POST /api/days/{day}/opening\|line\|echo\|to-book` |
 | Talk (NDJSON stream) | `POST\|DELETE /api/days/{day}/talk` · `GET\|POST\|DELETE /api/pieces/{piece_id}/talk` |
-| App | `GET /api/search?q=` · `GET\|PATCH /api/settings` · `GET /api/companion/discover` · `POST /api/companion/connect\|start\|fetch` · `POST /api/save` · `POST /api/save/picture/{day}` |
+| App | `GET /api/search?q=` · `GET\|PATCH /api/settings` · `GET /api/companion/discover` · `POST /api/companion/connect\|start\|fetch` · `POST /api/listener/fetch` · `POST /api/lookup` · `POST /api/save` · `POST /api/save/picture/{day}` |
 | World | `GET /api/world` · `POST /api/world/next\|stars\|figures\|answers\|scene\|ask\|whatif\|look\|names/dismiss` · `GET\|PATCH /api/world/stars/{id}` · `POST /api/world/stars/{id}/link` · `GET\|PATCH /api/world/figures/{id}` · `GET\|POST\|DELETE /api/world/figures/{id}/talk` (`story` is an id too) |
-| Letters | `GET /api/letters` · `POST /api/letters` · `POST /api/letters/begin\|spark\|ask` · `PATCH /api/letters/about` · `GET\|PATCH /api/letters/{id}` · `POST /api/letters/{id}/place\|loosen\|doors` · `GET\|POST\|DELETE /api/letters/{id}/talk` |
+| Pieces room | `GET /api/letters` · `POST /api/letters` · `POST /api/letters/begin\|spark\|ask` · `PATCH /api/letters/about` · `GET\|PATCH /api/letters/{id}` · `POST /api/letters/{id}/place\|loosen\|doors` · `GET\|POST\|DELETE /api/letters/{id}/talk` |
 | Bringing notes in | `GET /api/gather/sources` · `POST /api/gather/list\|bring` |
 | Export, Import & Undo | `GET /api/export/markdown?order=reader\|chronology` · `GET /api/export/json` · `POST /api/import/json` · `POST /api/undo` |
 
@@ -132,7 +136,7 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 
 ## 5. Architecture Honesty: Learned vs. Optional Local Models vs. Heuristics vs. Rules
 
-- **Neural training / fine-tuning:** None. No weights are trained inside `companion/`.
+- **Neural training / fine-tuning:** None. No weights are trained inside `companion/`. The listener is a frozen network plus a fixed matrix, re-centred on the pages it is comparing.
 - **Adaptive / learned state:**
   1. Corpus-level IDF weights (`embeddings.py`), deterministically recomputed from active `manuscript` pieces.
   2. Scoped linear preference rules (`learning.py`), stored reversibly in SQLite from deliberate human checkpoints only (`scope_correspondent`, `scope_form`).

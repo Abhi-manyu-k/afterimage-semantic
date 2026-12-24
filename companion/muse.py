@@ -17,6 +17,7 @@ from typing import Any, Iterator
 
 from .journal import Journal, parse_day
 from .llm import LocalLLMClient
+from .lookup import MAY_ASK, hold_back
 from .multilingual import split_sentences_with_spans
 
 PAGE_CHARS = 4500
@@ -259,14 +260,19 @@ def build_messages(page: str, history: list[dict[str, Any]], ask: str, system: s
 
 def talk(
     journal: Journal, llm: LocalLLMClient, scope: str, page: str, ask: str, shown: str | None = None,
-    system: str = SYSTEM_PROMPT,
+    system: str = SYSTEM_PROMPT, may_look: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """Stream a reply. The exchange is remembered only once some answer has arrived."""
     history = journal.messages(scope, limit=12)
     said: list[str] = []
     model = ""
+    messages = build_messages(page, history, ask, system)
+    # Only when the writer asks something of their own. The ready-made questions are about the page, and need no facts.
+    may_look = may_look and journal.settings()["lookups"] == "ask"
+    if may_look:
+        messages[0]["content"] = messages[0]["content"].replace(system, system + MAY_ASK, 1)
     try:
-        for event in llm.stream(build_messages(page, history, ask, system)):
+        for event in hold_back(llm.stream(messages)) if may_look else llm.stream(messages):
             if "text" in event:
                 said.append(event["text"])
             model = event.get("model", model)

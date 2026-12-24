@@ -30,6 +30,7 @@ from .learning import (
     record_checkpoint_evidence,
 )
 from .keeper import ModelKeeper
+from .listener import Listener
 from .llm import LocalLLMClient
 from .models import (
     BlindCompareRequest,
@@ -77,6 +78,7 @@ class AppContext:
         self.journal = Journal(self.data_dir)
         self.journal.daily_backup()
         self.keeper = ModelKeeper()
+        self.listener = Listener(self.data_dir)
         self.select_project(project_name)
 
     def select_project(self, project_name: str) -> None:

@@ -25,12 +25,12 @@ export class Talk {
       <div class="talk-log" role="log" aria-live="polite"></div>
       <div class="talk-connect hidden">
         <p class="talk-lead">A reader for your pages, living on this Mac.</p>
-        <p>It asks questions and quotes your own words back to you. It never writes for you, and nothing you write leaves this computer.</p>
+        <p>It asks questions and quotes your own words back to you. It never writes for you, and your pages never leave this computer.</p>
         <button type="button" class="button primary">Find my local model</button>
       </div>
       <p class="talk-waking hidden" role="status"></p>
       <div class="talk-ask">
-        <div class="talk-chips">${asks.map(([key, label]) => `<button type="button" data-ask="${key}">${label}</button>`).join("")}</div>
+        <div class="talk-chips">${asks.map(([key, label]) => `<button type="button" data-ask="${key}">${label}</button>`).join("")}<button type="button" data-look>Look something up</button></div>
         <form><textarea rows="1" placeholder="${hint}" aria-label="Message to your companion" dir="auto"></textarea>
           <button type="submit" class="talk-send" aria-label="Send"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.8 7.2 8 3l4.2 4.2"/></svg></button>
         </form>
@@ -41,7 +41,8 @@ export class Talk {
     this.input = q("form textarea");
     q(".talk-connect button").onclick = () => settings();
     root.querySelectorAll("[data-ask]").forEach((b) => (b.onclick = () => this.ask({ ask: b.dataset.ask, shown: b.textContent })));
-    q("form").onsubmit = (e) => { e.preventDefault(); this.submit(); };
+    q("[data-look]").onclick = () => this.offerLookup("");
+    q(".talk-ask form").onsubmit = (e) => { e.preventDefault(); this.submit(); };
     this.input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.submit(); } };
     this.input.oninput = () => this.grow();
     q(".talk-forget").onclick = () => attempt(async () => {
@@ -91,7 +92,43 @@ export class Talk {
     if (!text) return;
     this.input.value = "";
     this.grow();
-    this.ask({ text });
+    const look = document.body.dataset.lookups !== "off" && text.match(/^look\s*up:?\s+([^?]{2,80})$/i);
+    if (look && look[1].split(/\s+/).length <= 7) this.offerLookup(look[1]);
+    else this.ask({ text });
+  }
+
+  /** Words that could be looked up. Nothing is sent until the writer presses the button, and then only what the box says. */
+  offerLookup(words) {
+    if (document.body.dataset.lookups === "off") return;
+    this.log.querySelector(".look.open")?.remove();
+    const box = document.createElement("form");
+    box.className = "look open";
+    box.innerHTML = `<label>Look this up on Wikipedia?<input type="text" maxlength="80" dir="auto" autocomplete="off" spellcheck="false" /></label><div><button type="submit">Look it up</button><button type="button">No</button></div><small>Only these words leave your Mac.</small>`;
+    const input = box.querySelector("input");
+    input.value = words;
+    box.querySelector('[type="button"]').onclick = () => { box.remove(); this.root.classList.toggle("empty", !this.log.children.length); };
+    box.onsubmit = (e) => { e.preventDefault(); if (input.value.trim()) this.lookUp(box, input.value.trim()); };
+    this.log.append(box);
+    this.root.classList.remove("empty");
+    this.log.scrollTop = this.log.scrollHeight;
+    if (!words) input.focus();
+  }
+
+  async lookUp(box, words) {
+    box.querySelectorAll("input, button").forEach((x) => (x.disabled = true));
+    const got = await attempt(() => send("POST", "/api/lookup", { words }));
+    if (!box.isConnected) return;
+    if (!got) { box.querySelectorAll("input, button").forEach((x) => (x.disabled = false)); return; }
+    const card = document.createElement("div");
+    card.className = "look";
+    card.dir = "auto";
+    card.innerHTML = got.title
+      ? `<b>${esc(got.title)}</b><p>${esc(got.text)}</p><a href="${esc(got.url)}" target="_blank" rel="noreferrer">Read it on Wikipedia</a>`
+      : `<p>Wikipedia has nothing for “${esc(got.words)}”.</p>`;
+    box.replaceWith(card);
+    if (!got.title) return;
+    await this.ask({ shown: `I looked up “${got.words}”.`, text: `I looked up “${got.words}”. Wikipedia's article “${got.title}” begins like this: “${got.text}” Going only by that and by my page, tell me in one or two sentences what it changes about what I wrote. If it doesn't help, say so.` });
+    card.scrollIntoView({ block: "nearest" });
   }
 
   stop() {
@@ -106,6 +143,7 @@ export class Talk {
     const reply = this.add("it waiting");
     let answer = "";
     let trouble = "";
+    let wanted = "";
     try {
       await this.before();
       const res = await fetch(this.where(), {
@@ -126,6 +164,7 @@ export class Talk {
         for (const line of lines) {
           const event = JSON.parse(line);
           if (event.error) trouble = event.error;
+          if (event.lookup) wanted = event.lookup;
           if (event.text) {
             answer += event.text;
             reply.classList.remove("waiting");
@@ -142,7 +181,8 @@ export class Talk {
     if (this.running === run) this.running = null;
     if (!answer) reply.remove();
     if (trouble === "not_connected") this.setConnected(false);
-    else if (trouble) this.add("trouble", TROUBLE[trouble] || TROUBLE.failed);
+    else if (trouble && !wanted) this.add("trouble", TROUBLE[trouble] || TROUBLE.failed);
+    if (wanted) this.offerLookup(wanted);
   }
 }
 

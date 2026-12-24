@@ -7,6 +7,7 @@ let settings = {};
 export function applyType(next) {
   settings = next;
   document.documentElement.dataset.face = next.face;
+  document.body.dataset.lookups = next.lookups;
   document.documentElement.style.setProperty("--page-size", `${next.size}px`);
   document.querySelectorAll(".choice").forEach((group) => {
     group.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(String(next[group.dataset.setting]) === b.value)));
@@ -74,10 +75,51 @@ function suggest(box, { suits, servers, asleep }) {
     box.append(p);
     return;
   }
-  p.textContent = `${suits.name} suits Afterimage: it reads closely, and it fits a Mac with 8 GB of memory${suits.memory_gb < 12 ? ", like this one, if you close other big apps" : ""}. It's a ${suits.size_gb} GB download, once.`;
+  p.textContent = `${suits.name} suits Afterimage: ${suits.memory_gb < 16 ? `it's the best reader I found that fits a Mac with ${suits.memory_gb} GB of memory, if you close other big apps. It will misread a line now and then` : `it read most closely of the ones I tried, and this Mac has room for it`}. It's a ${suits.size_gb} GB download, once.`;
   const b = Object.assign(document.createElement("button"), { type: "button", className: "button primary", textContent: "Get this companion" });
   b.onclick = () => fetchIt(box, suits, asleep);
   box.append(p, b);
+}
+
+/** Follow a download the app is doing, to its end. */
+async function download(url, onstep, signal) {
+  const reply = await fetch(url, { method: "POST", signal });
+  const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
+  let held = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    held += value;
+    const steps = held.split("\n");
+    held = steps.pop();
+    for (const step of steps.filter(Boolean).map((s) => JSON.parse(s))) {
+      if (step.error) throw new Error(step.error);
+      if (step.ready) return step;
+      onstep(step);
+    }
+  }
+  throw new Error("The download stopped. Try again; it carries on from where it was.");
+}
+
+/** The listener: this project's own small model. It can't talk, so it is offered apart from the companion. */
+function showListener({ ready, possible, size_mb }) {
+  $("listener-get").classList.toggle("hidden", ready || !possible);
+  $("listener-status").textContent = ready
+    ? "Listening. A second, much smaller model learns how your pages sound, so your companion is shown the right ones. It stays on this Mac."
+    : possible ? `A second, much smaller model can learn how your pages sound and find the ones that belong together, for your companion to read. It's a ${size_mb} MB download, once, and it stays on this Mac.`
+      : "This copy of Afterimage was installed without the listener. Everything else works.";
+}
+
+async function getListener() {
+  $("listener-get").disabled = true;
+  $("listener-get").classList.add("hidden");
+  $("listener-bar").classList.remove("hidden");
+  try {
+    await download("/api/listener/fetch", (step) => { $("listener-bar").value = step.done / step.total; });
+    showListener((await api("/api/settings")).listener);
+  } catch (err) { $("listener-status").textContent = err.message; $("listener-get").classList.remove("hidden"); }
+  $("listener-bar").classList.add("hidden");
+  $("listener-get").disabled = false;
 }
 
 let fetching = null;
@@ -98,23 +140,11 @@ async function fetchIt(box, suits, asleep) {
         if ((await api("/api/companion/discover")).servers.some((s) => s.name === "Ollama")) break;
       }
     }
-    const reply = await fetch("/api/companion/fetch", { method: "POST", signal: fetching.signal });
-    const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
-    let held = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      held += value;
-      const steps = held.split("\n");
-      held = steps.pop();
-      for (const step of steps.filter(Boolean).map((s) => JSON.parse(s))) {
-        if (step.error) throw new Error(step.error);
-        if (step.ready) return await connect({ enabled: true, endpoint: step.endpoint, model: step.model });
-        bar.value = step.done / step.total;
-        p.textContent = `${suits.name}: ${(step.done / 1e9).toFixed(1)} of ${(step.total / 1e9).toFixed(1)} GB. You can go on writing.`;
-      }
-    }
-    throw new Error("The download stopped. Try again; it carries on from where it was.");
+    const got = await download("/api/companion/fetch", (step) => {
+      bar.value = step.done / step.total;
+      p.textContent = `${suits.name}: ${(step.done / 1e9).toFixed(1)} of ${(step.total / 1e9).toFixed(1)} GB. You can go on writing.`;
+    }, fetching.signal);
+    await connect({ enabled: true, endpoint: got.endpoint, model: got.model });
   } catch (err) {
     stop.remove();
     bar.remove();
@@ -138,8 +168,9 @@ async function wake(app) {
 export async function openSettings() {
   $("settings").showModal();
   await attempt(async () => {
-    const [{ data_dir }, model] = await Promise.all([api("/api/settings"), refreshModel()]);
+    const [{ data_dir, listener }, model] = await Promise.all([api("/api/settings"), refreshModel()]);
     $("data-dir").textContent = data_dir;
+    if (!$("listener-get").disabled) showListener(listener);
     showModel(model);
     if (!model.enabled && !fetching) await look();
   });
@@ -156,6 +187,7 @@ export function initSettings() {
     });
   });
   $("model-look").onclick = look;
+  $("listener-get").onclick = getListener;
   $("model-off").onclick = () => connect({ enabled: false });
   $("model-manual").onsubmit = (e) => {
     e.preventDefault();

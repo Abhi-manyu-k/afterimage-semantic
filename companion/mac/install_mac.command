@@ -234,3 +234,11 @@ if [[ "$NO_OPEN" -eq 0 ]]; then
     open "$APP_DEST"
   fi
 fi
+
+# 9. The listener: this project's own small model (companion/listener.py). The app is already usable, so nothing waits for this.
+if [[ "$SKIP_PIP" -eq 0 ]]; then
+  echo "Getting the listener, a small model that learns how your pages sound (271 MB, once)."
+  echo "You can start writing now. If this is stopped, Settings can finish it later."
+  AFTERIMAGE_COMPANION_DATA_DIR="$DATA_DIR" PYTHONPATH="$RUNTIME_ROOT${PYTHONPATH:+:$PYTHONPATH}" "$PY_EXEC" -m companion.listener || true
+  echo ""
+fi

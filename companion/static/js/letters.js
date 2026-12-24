@@ -1,4 +1,4 @@
-// Letters: write them loose, in any order. Put them in order later, one easy question at a time.
+// Pieces: write them loose, in any form and any order. Put them in order later, one easy question at a time.
 import { Paper } from "./paper.js";
 import { A_FORM, FORMS, firstWords, grain, lattice, sheet, trackRow } from "./sheets.js";
 import { Talk, talks } from "./talk.js";
@@ -10,7 +10,7 @@ const ARRIVED = {
   playlist: [["shared_playlist", "They've both heard it"], ["unsent_draft", "It was never shared"]],
 };
 const SILENCE = { "": "then", "same-day": "the same day", days: "days later", weeks: "weeks later", months: "months later", "a-year": "a year later", years: "years later" };
-const ASKS = [["unsaid", "What is it not saying?"], ["voice", "Do they sound like themselves?"], ["reader", "What would the other one notice?"], ["drift", "Is it drifting?"]];
+const ASKS = [["unsaid", "What is it not saying?"], ["alive", "Where is it most alive?"], ["voice", "Do they sound like themselves?"], ["reader", "What would the other one notice?"], ["drift", "Is it drifting?"]];
 
 let sky, goTo, openSettings, talk;
 let room = null; // the letters as the server last told us
@@ -21,6 +21,7 @@ let paper = null;
 let spark = null;
 let turn = 0;
 const prompts = new Map(); // piece id → what suggested it
+const signed = new Map(); // piece id → who it was between, while it is only a page
 
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const button = (label, run, className = "") => el("button", { type: "button", textContent: label, onclick: run, className });
@@ -72,9 +73,10 @@ async function nextSpark() {
 function offer(next) {
   spark = next;
   $("spark").classList.toggle("echo", spark?.key === "asked");
-  $("spark-line").textContent = spark?.line || "What do they want to say to each other?";
+  $("spark-line").textContent = spark?.line || "Start anywhere.";
   $("spark-why").textContent = spark?.why || "";
-  $("spark-write").textContent = spark?.reply_to ? `Write ${other(find(spark.reply_to)?.from)}'s answer` : `Write ${A_FORM[spark?.form] || "a letter"}`;
+  $("spark-write").textContent = spark?.reply_to ? `Write ${other(find(spark.reply_to)?.from)}'s answer` : spark?.form && spark.form !== "prose" ? `Write it as ${A_FORM[spark.form]}` : "Write it";
+  for (const b of $("spark-forms").querySelectorAll("[value]")) b.hidden = b.value === (spark?.form || "prose");
   $("spark").classList.remove("arriving");
   void $("spark").offsetWidth;
   $("spark").classList.add("arriving");
@@ -103,10 +105,10 @@ async function begin(e) {
   });
 }
 
-/** From another room: open Letters and start one there. */
-export async function startLetter(details, prompt) {
+/** From another room: come here and start a page. What it turns out to be can be changed on the page. */
+export async function startPiece(details, prompt) {
   await goTo("letters");
-  await write({ form: "letter", ...details }, prompt);
+  await write({ form: "prose", ...details }, prompt);
 }
 
 /** Start something new, loose. */
@@ -118,10 +120,12 @@ export async function write(details = {}, prompt = "") {
   await openPiece(made.id);
 }
 
-const writeSpark = () => {
-  if (!spark) return write({ form: "letter" });
-  const { key, form, line, why, from: sender, ...more } = spark;
-  return write({ form, sender, spark: key, ...more }, line);
+/** Write what is being offered, as whatever the writer likes. It is a plain page unless something says otherwise. */
+const writeSpark = (as) => {
+  if (!spark) return write({ form: as || "prose" });
+  const { key, form: offered, line, from: sender, reply_to, place } = spark;
+  const form = as || offered || "prose";
+  return write({ form, spark: key, ...(form === "prose" ? {} : { sender }), ...(reply_to ? { reply_to } : {}), ...(place ? { place } : {}) }, line);
 };
 
 async function askCompanion() {
@@ -131,8 +135,9 @@ async function askCompanion() {
   const got = await attempt(() => send("POST", "/api/letters/ask"));
   $("spark-line").classList.remove("thinking");
   if (mine !== turn) return;
+  if (got?.blank) return showToast("Write one thing first, so your companion has something to go on.");
   if (!got?.line) return showToast("Your companion had nothing this time. Try again in a moment.");
-  offer({ key: "asked", form: "letter", line: got.line, why: "Suggested by your companion, from what you've written.", from: got.from });
+  offer({ key: "asked", form: "", line: got.line, why: "Suggested by your companion, from what you've written." });
 }
 
 // Writing -------------------------------------------------------------
@@ -199,25 +204,55 @@ function field(name, hint, label) {
   const i = el("input", { value: piece[name] || "", placeholder: hint, dir: "auto", autocomplete: "off", spellcheck: false });
   i.setAttribute("aria-label", label);
   i.oninput = () => { fitField(i); changed({ [name]: i.value }); };
-  i.onchange = () => { if (["place", "when"].includes(name)) redraw(); };
+  i.onchange = () => { if (["place", "when", "from", "to"].includes(name)) { redraw(); suit(); } };
   requestAnimationFrame(() => fitField(i));
   return i;
 }
 
-/** The line above the page: "A letter from … to … · somewhere · some time". */
+/** Turning a page into something else keeps every word. Only what doesn't apply any more is put aside. */
+function become(form) {
+  if (form === "prose") {
+    signed.set(piece.id, { from: piece.from, to: piece.to, arrived: piece.arrived });
+    return { form, from: "", to: "", arrived: "unknown" };
+  }
+  const was = signed.get(piece.id) || {};
+  const sender = piece.from || was.from || room.people[0]?.name || "";
+  if (form === "note") return { form, from: sender, to: "", arrived: "private_only" };
+  return { form, from: sender, to: piece.to || was.to || (room.people.length ? other(sender) : ""), arrived: form === "playlist" ? "shared_playlist" : ["private_only", "shared_playlist"].includes(piece.arrived) ? "unknown" : piece.arrived || "unknown" };
+}
+
+/** The line above the page: "A page · somewhere · some time", or "A letter from … to … · somewhere · some time". */
 function drawLine() {
   const names = room.people.map((p) => [p.name, p.name]);
   const who = piece.from && !names.some(([n]) => n === piece.from) ? [...names, [piece.from, piece.from]] : names;
   const kinds = Object.entries(FORMS).map(([k, v]) => [k, `A ${v.toLowerCase()}`.replace("A email", "An email")]);
   if (!FORMS[piece.form]) kinds.push([piece.form, "A page"]);
+  const dot = () => el("i", { textContent: "·" });
+  const between = room.people.length === 2;
   const parts = [
-    choice(kinds, piece.form, (form) => { changed({ form, ...(form === "note" ? { to: "", arrived: "private_only" } : { to: piece.to || other(piece.from), arrived: form === "playlist" ? "shared_playlist" : piece.arrived === "private_only" || piece.arrived === "shared_playlist" ? "unknown" : piece.arrived }) }); redraw(true); }, "Kind"),
-    " from ", choice(who, piece.from, (name) => { changed({ from: name, ...(piece.to ? { to: other(name) } : {}) }); redraw(true); }, "Who writes it"),
+    choice(kinds, piece.form, (form) => { changed(become(form)); redraw(true); suit(); }, "Kind"),
   ];
-  if (piece.to) parts.push(el("span", { textContent: ` to ${piece.to}` }));
-  parts.push(el("i", { textContent: "·" }), field("place", "somewhere", "Where it was written"), el("i", { textContent: "·" }), field("when", "some time", "When it was written"),
-    el("i", { textContent: "·" }), choice(ARRIVED[piece.form] || ARRIVED.letter, piece.arrived, (arrived) => { changed({ arrived }); $("letter-sheet").firstElementChild.classList.toggle("unsent", arrived === "unsent_draft"); }, "Did it arrive?"));
+  const page = piece.form === "prose" || !FORMS[piece.form];
+  if (!page && between) {
+    parts.push(" from ", choice(who, piece.from, (name) => { changed({ from: name, ...(piece.to ? { to: other(name) } : {}) }); redraw(true); suit(); }, "Who writes it"));
+    if (piece.to) parts.push(el("span", { textContent: ` to ${piece.to}` }));
+  } else if (!page) {
+    parts.push(" from ", field("from", "someone", "Who writes it"));
+    if (piece.form !== "note") parts.push(" to ", field("to", "someone", "Who it is for"));
+  }
+  parts.push(dot(), field("place", "somewhere", page ? "Where it happens" : "Where it was written"), dot(), field("when", "some time", page ? "When it happens" : "When it was written"));
+  if (!page) parts.push(dot(), choice(ARRIVED[piece.form] || ARRIVED.letter, piece.arrived, (arrived) => { changed({ arrived }); $("letter-sheet").firstElementChild.classList.toggle("unsent", arrived === "unsent_draft"); }, "Did it arrive?"));
   $("letter-line").replaceChildren(...parts);
+}
+
+/** What can be done with a page depends on what kind it is, and on whether somebody signed it. */
+function suit() {
+  const page = ["note", "prose"].includes(piece.form);
+  $("letter-answer").textContent = room.people.length && piece.from && other(piece.from) ? `Write ${other(piece.from)}'s answer` : "Answer it";
+  $("letter-answer").classList.toggle("hidden", page);
+  const known = room.people.some((p) => p.name === piece.from) && piece.form !== "prose";
+  const shown = { unsaid: true, alive: !known, voice: known, reader: known && piece.form !== "note", drift: Boolean(room.avoid) };
+  for (const [key, on] of Object.entries(shown)) $("letter-talk").querySelector(`[data-ask="${key}"]`).classList.toggle("hidden", !on);
 }
 
 /** Put the page on the desk again, after something about its shape has changed. */
@@ -293,8 +328,7 @@ export async function openPiece(id) {
   $("letter-beside").replaceChildren(...(answers ? [el("p", { textContent: `${answers.from || "They"} wrote:` }), sheet(answers, "mini", room.people)] : []));
   $("letters").classList.toggle("answering", Boolean(answers));
   $("letter-order").textContent = room.placed.includes(piece) ? "Take it out of order" : "Put it in order";
-  $("letter-answer").textContent = piece.from && other(piece.from) ? `Write ${other(piece.from)}'s answer` : "Answer it";
-  $("letter-answer").classList.toggle("hidden", ["note", "prose"].includes(piece.form));
+  suit();
   drawDoors();
   if (document.body.classList.contains("letter-talking")) listen();
   const box = $("letter-sheet").querySelector(piece.form === "playlist" && !piece.title ? ".list-title" : "textarea");
@@ -385,7 +419,7 @@ function drawOrder() {
     if (i) tools.append(button("Earlier", move(room.placed[i - 1].id)));
     if (i < room.placed.length - 1) tools.append(button("Later", move(room.placed[i + 2]?.id || "")));
     tools.append(button("Loosen", () => attempt(async () => { adopt(await send("POST", `/api/letters/${p.id}/loosen`)); drawOrder(); })));
-    const row = el("div", { className: `turn ${p.from === room.people[1].name ? "other" : p.from === room.people[0].name ? "one" : "someone"}` }, card, tools);
+    const row = el("div", { className: `turn ${p.from === room.people[1]?.name ? "other" : p.from === room.people[0]?.name ? "one" : "someone"}` }, card, tools);
     row.dataset.turn = p.id;
     rows.push(row);
   });
@@ -525,7 +559,7 @@ function drawReading() {
     sky.setLight(0.3, { seconds: 1.5 });
     return;
   }
-  const rows = [el("header", { className: "reading-title" }, el("h1", { textContent: room.book === "default" ? `${room.people[0].name} and ${room.people[1].name}` : room.book.replace(/[_-]+/g, " "), dir: "auto" }))];
+  const rows = [el("header", { className: "reading-title" }, el("h1", { textContent: room.book === "default" ? (room.people.length ? `${room.people[0].name} and ${room.people[1].name}` : "The book so far") : room.book.replace(/[_-]+/g, " "), dir: "auto" }))];
   for (const p of room.placed) {
     if (p !== room.placed[0]) { const gap = el("p", { className: "hush", textContent: p.silence ? SILENCE[p.silence] : "" }); gap.dataset.long = p.silence; rows.push(gap); }
     const page = sheet(p, "read", room.people);
@@ -548,16 +582,18 @@ function dawn(e) {
   sky.setLight(0.08 + 1.12 * Math.min(1, s.scrollTop / Math.max(1, s.scrollHeight - s.clientHeight)), { seconds: 1.4 });
 }
 
-// About these two -------------------------------------------------------------
+// About this book -------------------------------------------------------------
 
 function openAbout() {
   const hands = [["pen", "Pen"], ["quick", "Quick pen"], ["type", "Typewriter"], ["print", "Print"]];
-  $("about-people").replaceChildren(...room.people.map((p) => {
-    const name = el("input", { value: p.name, dir: "auto", autocomplete: "off", required: true });
+  const people = room.people.length ? room.people : [{ name: "", hand: "pen" }, { name: "", hand: "quick" }];
+  $("about-why").classList.toggle("hidden", Boolean(room.people.length));
+  $("about-people").replaceChildren(...people.map((p, i) => {
+    const name = el("input", { value: p.name, dir: "auto", autocomplete: "off", required: Boolean(room.people.length), placeholder: ["one of them", "the other"][i] });
     name.setAttribute("aria-label", "Name");
     const row = el("div", { className: "about-one" }, name, el("div", { className: "about-hands" }, ...hands.map(([hand, label]) => {
       const b = button("Dear you,", () => { for (const x of b.parentElement.children) x.setAttribute("aria-pressed", String(x === b)); row.dataset.hand = hand; }, `hand-${hand}`);
-      b.setAttribute("aria-label", `${label} for ${p.name}`);
+      b.setAttribute("aria-label", `${label} for ${p.name || "this one"}`);
       b.setAttribute("aria-pressed", String(hand === p.hand));
       return b;
     })));
@@ -574,9 +610,10 @@ function openAbout() {
 async function saveAbout(e) {
   e.preventDefault();
   await saveLetter();
+  const people = [...$("about-people").children].map((r) => ({ name: r.querySelector("input").value, hand: r.dataset.hand }));
   await attempt(async () => {
     adopt(await send("PATCH", "/api/letters/about", {
-      people: [...$("about-people").children].map((r) => ({ name: r.querySelector("input").value, hand: r.dataset.hand })),
+      ...(people.some((p) => p.name.trim()) ? { people } : {}),
       open: { question: $("about-question").value, one: $("about-one").value, other: $("about-other").value }, avoid: $("about-avoid").value,
     }));
     $("letters-about").close();
@@ -590,7 +627,6 @@ async function listen() {
   const id = piece.id;
   const { messages } = await api(`/api/letters/${id}/talk`);
   if (piece?.id === id) talk.show(messages);
-  $("letter-talk").querySelector('[data-ask="drift"]').classList.toggle("hidden", !room.avoid);
 }
 function setTalking(on) {
   if (!on) talk?.stop();
@@ -608,8 +644,8 @@ export function talkInLetters() {
 
 export async function showLetters(id) {
   adopt(await api("/api/letters"));
-  if (!room.ready) { show("loose"); $("begin-one").focus({ preventScroll: true }); return; }
-  if (id === "new") { show("loose"); await nextSpark(); return write({ form: "letter" }); }
+  if (!room.ready) { show("loose"); return; }
+  if (id === "new") { show("loose"); await nextSpark(); return write({ form: "prose" }); }
   if (["order", "read", "loose"].includes(id)) { show(id); if (id === "loose") await nextSpark(); return; }
   if (id && find(id)) return openPiece(id);
   show(["order", "read"].includes(view) ? view : "loose");
@@ -645,10 +681,11 @@ export function initLetters(deps) {
   $("letters-begin").onsubmit = begin;
   $("begin-file").onclick = () => $("import-file-input").click();
   for (const b of $("letters-views").children) b.onclick = () => attempt(async () => { if (view === "write") await putDown(); show(b.value); if (b.value === "loose") await nextSpark(); });
-  $("spark-write").onclick = writeSpark;
+  $("spark-write").onclick = () => writeSpark();
   $("spark-other").onclick = () => { if (spark && spark.key !== "asked") waved(spark.key); attempt(nextSpark); };
   $("spark-ask").onclick = askCompanion;
-  $("spark-forms").append(...Object.keys(FORMS).map((form) => button(A_FORM[form], () => write({ form }), "guide-button plain")));
+  $("spark-forms").append(...Object.keys(FORMS).map((form) => Object.assign(button(A_FORM[form], () => writeSpark(form), "guide-button plain"), { value: form })), button("Or a blank page", () => write({ form: "prose" }), "guide-button plain"));
+  $("begin-two").onclick = () => { $("letters-begin").classList.add("two"); $("begin-one").focus(); };
   $("pile-sort").onclick = $("tray-sort").onclick = () => attempt(() => sortLoose());
   $("letter-back").onclick = fold;
   $("letter-answer").onclick = () => attempt(() => answer(piece.id));
