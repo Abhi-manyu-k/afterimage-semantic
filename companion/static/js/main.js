@@ -50,7 +50,7 @@ const companion = () => (room() === "book" ? toggleCompanion() : room() === "wor
 
 const commands = [
   { label: "Today", keys: "⌘1", also: "write page", run: () => go("today", todayDate()) },
-  { label: "World", keys: "⌘2", also: "characters people places sky stars constellations worldbuilding ideas", run: () => go("world") },
+  { label: "World", keys: "⌘2", also: "characters people places connections worldbuilding ideas", run: () => go("world") },
   { label: "Pieces", keys: "⌘3", also: "letters write emails postcards playlists notes loose order arrange", run: () => go("letters") },
   { label: "Book", keys: "⌘4", also: "manuscript chapters novel", run: () => go("book") },
   { label: "Mornings", keys: "⌘5", also: "calendar year past pages", run: () => go("mornings") },
@@ -59,7 +59,7 @@ const commands = [
   { label: "Put your pieces in order", also: "arrange sort thread", run: () => go("letters", "order") },
   { label: "Read your pieces through", also: "book reader preview", run: () => go("letters", "read") },
   { label: "Bring in notes", also: "import obsidian apple notes files paste excerpts", run: () => (room() === "world" ? openGather() : go("world", "gather")) },
-  { label: "Your story so far", also: "plot moon theme what is it about", run: () => go("world", "story") },
+  { label: "Your story so far", also: "plot theme what is it about", run: () => go("world", "story") },
   { label: "Finish the page", keys: "⌘↩", also: "close done", when: () => room() === "today" && $("page-text").value.trim(), run: closePage },
   { label: "Earlier versions of this page", also: "restore history undo recover", when: () => room() === "today", run: showVersions },
   { label: "Settings", keys: "⌘,", also: "model typeface light goal size", run: () => openSettings() },
@@ -105,7 +105,7 @@ dark.addEventListener("change", roomLight);
 
 initToday({ sky, openSettings, goTo: go });
 initMornings({ goTo: go });
-initWorld({ sky, openSettings, goTo: go });
+initWorld({ openSettings, goTo: go });
 initLetters({ sky, openSettings, goTo: go });
 initBook({ openSettings, goTo: go });
 initSettings();

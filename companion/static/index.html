@@ -64,7 +64,7 @@
       <div id="select-bar" class="hidden" role="toolbar" aria-label="Selected text">
         <button id="select-keep" type="button">Keep this line</button>
         <button id="select-ask" type="button">Ask about it</button>
-        <button id="select-star" type="button">Make it a star</button>
+        <button id="select-star" type="button">Keep it in World</button>
         <button id="select-book" type="button">Copy to book</button>
       </div>
 
@@ -102,29 +102,30 @@
     </section>
 
     <section id="world" class="room unlit" aria-label="World">
-      <canvas id="heavens" aria-hidden="true"></canvas>
-      <nav id="world-names" aria-label="Who and what is in your world"></nav>
-      <p id="world-reading" role="status"></p>
-      <div id="world-tip" class="hidden" aria-hidden="true"></div>
+      <nav id="world-index" aria-label="Who and what is in your world">
+        <div id="index-list"></div>
+        <div id="world-tools">
+          <button id="world-bring" type="button">Bring in notes</button>
+          <button id="world-name" type="button">Add a name</button>
+          <button id="guide-toggle" type="button">Hide the question</button>
+        </div>
+      </nav>
 
-      <div id="guide" aria-live="polite">
-        <button id="guide-hide" type="button">Just look</button>
-        <h1 id="guide-ask" dir="auto"></h1>
-        <p id="guide-quote"></p>
-        <p id="guide-why"></p>
-        <div id="guide-field"><textarea id="guide-text" rows="1" aria-labelledby="guide-ask" spellcheck="false" autocomplete="off"></textarea></div>
-        <div id="guide-ideas"></div>
-        <div id="guide-actions"></div>
-      </div>
-      <button id="guide-show" type="button">Ask me something</button>
-
-      <div id="world-tools">
-        <button id="world-bring" type="button">Bring in notes</button>
-        <button id="world-name" type="button">Name someone or somewhere</button>
+      <div id="world-main">
+        <div id="world-threads" role="region" aria-label="Who and what you've put together"></div>
+        <div id="guide" aria-live="polite">
+          <h1 id="guide-ask" dir="auto"></h1>
+          <p id="guide-quote"></p>
+          <p id="guide-why"></p>
+          <div id="guide-field"><textarea id="guide-text" rows="1" aria-labelledby="guide-ask" spellcheck="false" autocomplete="off"></textarea></div>
+          <div id="guide-ideas"></div>
+          <div id="guide-actions"></div>
+          <p id="world-reading" role="status"></p>
+        </div>
       </div>
 
       <aside id="world-side" aria-label="What you know" data-tab="know" inert>
-        <button id="side-close" class="icon" type="button" aria-label="Back to the whole sky"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+        <button id="side-close" class="icon" type="button" aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
         <div id="side-figure" class="hidden">
           <header class="side-head"><p id="side-kind" class="side-label"></p><h2 id="side-name" dir="auto"></h2><p id="side-aka" dir="auto"></p></header>
           <div id="side-tabs" role="tablist"><button type="button" role="tab" value="know" aria-selected="true">What you know</button><button type="button" role="tab" value="talk" aria-selected="false">Think out loud</button></div>
@@ -562,7 +563,7 @@
     <header><h2>Bring in what you've written</h2><button id="gather-close" class="icon" type="button" aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></header>
     <div id="gather-main"><div id="gather-sources"></div><div id="gather-body"></div></div>
     <footer id="gather-foot" class="hidden">
-      <label><input id="gather-split" type="checkbox" checked /> Make a star of each part between lines (---) or headings</label>
+      <label><input id="gather-split" type="checkbox" checked /> Keep each part between lines (---) or headings as its own note</label>
       <button id="gather-bring" class="button primary" type="button">Bring in</button>
     </footer>
   </dialog>

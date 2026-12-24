@@ -3,7 +3,7 @@
 A private place to write every morning, with a companion that runs on your own Mac.
 
 - **Today** opens on a dark sky with a line of your own waiting: what you wrote a year ago, where you stopped yesterday, a question you left open. As you write, the sun comes up. Finish the page and keep one line from it.
-- **World** is the same sky, looking up. Every scrap you have already written is a star. Name someone and the stars about them gather into a constellation. Pages you write in Pieces show up there by themselves, and a new name in one is pointed out once, for you to say what it is. One question at a time, often about a line of your own, helps you find out who they are, where they live and what the story is; the moon grows as you work the story out. What you answer comes back under the page whenever you write about them, and your companion is told it too.
+- **World** is who and what is in your book. Names are on the left. In the middle is what puts them together, always as a line of your own: a sentence that has them both, an answer about one that names the other, a letter from one that mentions the other. Click a line to see it where you wrote it. Nothing is joined without a line to show for it. Pages you write in Pieces count by themselves, and a new name in one is pointed out once, for you to say what it is. One question at a time, often about a line of your own, helps you find out who they are, where they live and what the story is. People who are both in the book and never yet on a page together are listed too, in case that is a scene. What you answer comes back under the page whenever you write about them, and your companion is told it too.
 - **Pieces** is for a book that doesn't arrive in order. Write a scene, a list, a letter, one good line. A piece is a plain page unless you say otherwise; it can also be a letter, postcard, email, note or playlist, and can change its mind without losing a word. Pieces stay loose until you want to arrange them, by dragging or by answering “which one does the reader open first?”, and then you can read them through from night to sunrise. If two people write to each other in it, name them and each gets a hand of their own. If you are leaving something open on purpose, each piece can lean one way or the other, and the thread shows the balance.
 - **Mornings** is your year as strips of sky, one for each morning you wrote. A short page is a dark sky, never a failure, and nothing counts streaks.
 - **Book** is the manuscript studio: chapters, letters, notes, playlists, versions, and readings of the whole.
@@ -58,7 +58,7 @@ With more than 8 GB of memory the model loads when the app opens. With 8 GB or l
 
 If it can't come, it says why. When the Mac is short of memory, close a browser or another big app and press **Try again**, or choose **Use a lighter one** for a model about half the size, which is quicker but reads less closely. **Copy the details** puts what happened on the clipboard for whoever is helping you: the memory in this Mac, what was tried and the model app's last messages. Nothing you wrote is in it.
 
-Writing, afterimages, echoes, search and every question in World work without a model. With one, World can also ask a question again through your own notes, offer three what-ifs, find names in scripts without capital letters, and think out loud with you about anyone in the sky.
+Writing, afterimages, echoes, search and every question in World work without a model. With one, World can also ask a question again through your own notes, offer three what-ifs, find names in scripts without capital letters, and think out loud with you about anyone in it.
 
 In Pieces you can ask about one page or about everything at once: what to write next, what keeps coming back, who hasn't been shown yet, which two pages belong together. The companion is shown only what each question needs: the piece, the one it answers, what you have decided in World about whoever is in it, how each of two people writes, and the closest passages from the rest of your pages. How they write is counted from your own words, with the evidence for and against each word that this repository's earlier research used ([ear.py](ear.py)). Anything it puts in quotation marks is checked against your page: a line it misremembers is put right, and one that isn't there loses its marks.
 
@@ -81,7 +81,7 @@ In **World**, choose **Bring in notes**:
 - **Files or a folder**: Markdown and plain text, or drop them on the window.
 - **Paste**: put `---` on a line of its own between separate thoughts.
 
-Nothing is ticked for you, and bringing the same scrap in twice makes one star.
+Nothing is ticked for you, and bringing the same scrap in twice keeps one.
 
 ## macOS App Quick Start
 
@@ -110,7 +110,7 @@ AFTERIMAGE_EMBEDDING_MODEL="sentence-transformers/paraphrase-multilingual-MiniLM
 |---|---|
 | `⌘1` … `⌘5` | Today, World, Pieces, Book, Mornings |
 | `⌘J` | Companion |
-| `Esc` | In World: back to the whole sky, then hide the question |
+| `Esc` | In World: back to everyone, then hide the question |
 | `⌘K` | Find any page, piece or command |
 | `⌘↩` | Finish the page, keep an answer in World, or fold a piece away |
 | `⌘,` | Settings |

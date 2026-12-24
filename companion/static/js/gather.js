@@ -30,7 +30,7 @@ function draw() {
     <label class="gather-note${n.here ? " here" : ""}">
       <input type="checkbox" value="${esc(n.ref)}" ${chosen.has(n.ref) ? "checked" : ""} />
       <span><b dir="auto">${esc(n.title || "Untitled")}</b><em dir="auto">${esc(n.excerpt)}</em></span>
-      <small>${n.here ? "already a star" : words(n.words)}</small>
+      <small>${n.here ? "already here" : words(n.words)}</small>
     </label>`).join("") + (some.length > SHOWN ? `<p>And ${(some.length - SHOWN).toLocaleString()} more. Search or pick a folder to narrow them down.</p>` : "") || "<p>Nothing matches.</p>";
   const open = some.filter((n) => !n.here);
   $("gather-all").textContent = open.length && open.every((n) => chosen.has(n.ref)) ? "Choose none" : `Choose all ${open.length.toLocaleString()}`;
@@ -133,7 +133,7 @@ async function bring() {
   const got = await attempt(() => send("POST", "/api/gather/bring", body));
   if (!got) return count();
   $("gather").close();
-  showToast(got.added ? `${got.added.toLocaleString()} new ${got.added === 1 ? "star" : "stars"}${got.already ? `, ${got.already} already here` : ""}` : "Those were all here already.");
+  showToast(got.added ? `${got.added.toLocaleString()} new ${got.added === 1 ? "note" : "notes"}${got.already ? `, ${got.already} already here` : ""}` : "Those were all here already.");
   if (got.added) brought(got.ids);
 }
 

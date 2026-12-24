@@ -1,4 +1,4 @@
-# Afterimage Companion (v0.9.0) — UI & Engineering Handover
+# Afterimage Companion (v0.9.1) — UI & Engineering Handover
 
 A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
 
@@ -39,11 +39,10 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `static/letters.css` | The Pieces room (`letters` everywhere in the code), and every kind of paper in it. Papers are sized in `em`, so one drawing serves the page being written and the small ones in the pile. |
 | `static/js/main.js` | Rooms, shortcuts, the `⌘K` command list, startup. |
 | `static/js/today.js` | The daily page: saving, drafts, sunrise, caret following, selection bar, finishing, versions. |
-| `static/js/sky.js` | The sky as one WebGL shader. The date seeds its colours, so a day always looks like itself. Also draws the Mornings strips and the saved picture. `up.tilt` raises the camera from the horizon into World's night, with the Milky Way and the moon. |
-| `static/js/heavens.js` | The writer's stars and constellations on a 2D canvas over that sky: layout, camera, pointing, names, shooting stars. |
+| `static/js/sky.js` | The sky as one WebGL shader. The date seeds its colours, so a day always looks like itself. Also draws the Mornings strips and the saved picture. `up.tilt` turns it into the plain night behind World. |
 | `static/js/city.js` | Draws the old city on the horizon once, as three rows of roofs plus lamps, and hands it to `sky.js` as a texture. The hills are the other choice in Settings. |
 | `static/js/letters.js`, `sheets.js` | The Pieces room, and how each form (page, letter, postcard, email, note, playlist) looks. |
-| `static/js/world.js` | World's guide (one question at a time) and side panel. |
+| `static/js/world.js` | World: the names (left), the lines that put them together (middle), the guide with one question at a time, and the side panel. |
 | `static/js/gather.js` | Bringing notes in. |
 | `static/js/paper.js` | A plain textarea plus a hidden twin that measures where characters sit. |
 | `static/js/talk.js` | The conversation with the local model, shared by every room, the box for looking things up, and the state of the model as it wakes. `TROUBLE` holds what is said for each way it can fail; `askFor` shows any single answer (an opening, a what-if) with the same waiting, Stop and Try again. |
@@ -59,14 +58,13 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 - **No form is the right one.** A piece starts as a plain page. Prompts mostly name no form, never come from the same sort twice running, and step back from whatever the last few pieces were (`next_spark`).
 - **Loose pieces are ordinary pieces.** They live in the open book with a few extra details in `letter_notes`, so everything in Book works on them. Loose ones sit in a last chapter that is left out of the reading order.
 - **The city says nothing.** It has no labels, nothing to click and nothing that moves except lamps. It is there to look at and forget.
-- **World asks, it does not file.** One question is on screen, always with a way to pass. Knowledge shows as light (a brighter star, a fuller moon), never as a number or a form with empty boxes.
+- **World asks, and shows its evidence.** One question is on screen, always with a way to pass. Two names are joined only by a line of the writer's own, and the line is what is shown (`World.threads`). Up to 0.9.0 this was a sky of stars and constellations; it was pretty and said nothing.
 
 ### Rules worth keeping
 - Never wait on the network before keeping words: `today.js` puts a draft in `localStorage` on every keystroke, then saves after 500 ms.
 - In `book.js`, `flushAutosave` reads the piece id and its text together, and runs before any change of piece. Splitting those loses words.
 - The browser reveals the caret by itself on each key, which cancels native smooth scrolling. `followCaret` drives its own.
-- Star positions are seeded by id, so a constellation keeps its shape between visits. Changing the seeds in `heavens.js` rearranges everyone's sky.
-- Names on the sky are real buttons, and every scrap can be reached from the side panel, so World works without a mouse.
+- In World, every name and every line is a real button, so it works without a mouse.
 - Dialogs used by more than one room live outside `<main>`.
 - The sky and the stars rest a few seconds after the last movement and stay still while the companion is loading or answering (`body.asking`). Nothing on the page animates forever, and nothing uses `backdrop-filter`: both made the whole window redraw, and on a small Mac the model needs the same graphics chip.
 - `⌘J` only slides the panel. It must not rebuild the page beneath it.
@@ -82,7 +80,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 
 | File | Role |
 |---|---|
-| `companion/__init__.py` | Package version (`__version__ = "0.9.0"`). |
+| `companion/__init__.py` | Package version (`__version__ = "0.9.1"`). |
 | `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
@@ -90,7 +88,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/safety.py` | Copies every database to `backups/before-<version>/`, reads each copy back, and only then lets a new version open them. |
 | `companion/muse.py` | Afterimages, openings, echoes, the line to keep, and the companion's instructions. |
 | `companion/daily_api.py` | Routes for all of the above, search, model discovery, and writing exports to disk. |
-| `companion/world.py` | One book's world: scraps, figures, links and answers (`world_*` tables in the book's database), names found in the text, and `next_step()`, which picks the one thing to ask now. The questions are in `QUESTIONS`, with those about the writer's own sentences in `OWN_LINE`. Pages from Pieces are read where they are and never copied (`pieces()`, `on_page()`, `settle()`). |
+| `companion/world.py` | One book's world: scraps, figures, links and answers (`world_*` tables in the book's database), names found in the text, and `next_step()`, which picks the one thing to ask now. The questions are in `QUESTIONS`, with those about the writer's own sentences in `OWN_LINE`. `threads()` finds the lines that put two names together, and `TOGETHER` holds what is asked about them. Pages from Pieces are read where they are and never copied (`pieces()`, `on_page()`, `settle()`). |
 | `companion/world_api.py` | Routes for World and import, and what the model is asked there. Names from the model are kept only when they are verbatim in the notes. |
 | `companion/letters.py` | The Pieces room: every piece, two people if there are any, what is loose and what is placed, what to write next (`next_spark`), and what the companion is shown (`as_text`). |
 | `companion/letters_api.py` | Routes for Pieces and the questions asked of the model there. Each question names the parts of the book it needs: small models mix things up when shown more. The id `all` is a conversation about every piece. |
@@ -114,7 +112,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/io_formats.py` | Readable Markdown export (`reader` / `chronology`) and lossless JSON export/import preserving IDs, revisions, playlist duplicates/gaps/versions, uncertainty, privacy, dismissed pairs, and preference state. |
 | `companion/evaluation.py` | Generic acceptance evaluator reading external bundle + answer key outside DB, prompts, and indexes. |
 | `companion/mac/` | `launch_mac.py` (`pywebview` → chromeless Chromium app window → browser fallback, `--dry-run`), `build_mac_app.sh` (`.app` bundle builder), `install_mac.command` (one-click macOS installer), `get.sh` (the one-line install and update), `app_icon.svg` and `Afterimage.icns`, which is drawn from it: draw it again when the SVG changes. |
-| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (10: a model that is slow, refuses, dies or is interrupted, and the copy before an update), `test_world.py` (23: World, import, model starting and stopping, using stand-ins), `test_letters.py` (21: Pieces, voices, what the model is shown and how it is asked) and `test_listener.py` (13: the listener and looking things up, with stand-ins for both). |
+| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (10: a model that is slow, refuses, dies or is interrupted, and the copy before an update), `test_world.py` (26: World, import, model starting and stopping, using stand-ins), `test_letters.py` (21: Pieces, voices, what the model is shown and how it is asked) and `test_listener.py` (13: the listener and looking things up, with stand-ins for both). |
 
 ---
 
@@ -159,7 +157,7 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 python3 -m venv companion/.venv
 companion/.venv/bin/pip install -r companion/requirements.txt
 
-# Run all 105 tests
+# Run all 108 tests
 PYTHONPATH=. companion/.venv/bin/python -m unittest discover -s companion/tests -v
 
 # Optional: native macOS Cocoa window & offline embeddings
