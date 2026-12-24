@@ -1,25 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- The sun, and what it leaves on your eye when you look away. Afterimage.icns is drawn from this file. -->
   <defs>
-    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#101A33"/>
-      <stop offset="0.36" stop-color="#3A3B62"/>
-      <stop offset="0.58" stop-color="#C4705F"/>
-      <stop offset="0.74" stop-color="#F7BC6B"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.44" cy="0.6" r="0.46">
-      <stop offset="0" stop-color="#FFE3A6" stop-opacity="0.85"/>
-      <stop offset="0.5" stop-color="#FFB45E" stop-opacity="0.3"/>
-      <stop offset="1" stop-color="#FFB45E" stop-opacity="0"/>
-    </radialGradient>
-    <clipPath id="tile"><rect x="50" y="50" width="412" height="412" rx="93"/></clipPath>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26305A"/><stop offset="1" stop-color="#0D1226"/></linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE7BD"/><stop offset="1" stop-color="#FFB05A"/></linearGradient>
+    <mask id="behind"><rect width="1024" height="1024" fill="#fff"/><circle cx="432" cy="512" r="254" fill="#000"/></mask>
   </defs>
-  <g clip-path="url(#tile)">
-    <rect x="50" y="50" width="412" height="412" fill="url(#sky)"/>
-    <rect x="50" y="50" width="412" height="412" fill="url(#glow)"/>
-    <!-- The sun, and the ring it leaves when you look away -->
-    <circle cx="300" cy="196" r="66" fill="none" stroke="#8FD3E0" stroke-width="9"/>
-    <circle cx="224" cy="292" r="66" fill="#FFF3D6"/>
-    <path d="M50 322c70-26 128-22 190 2s140 20 222-14v152H50z" fill="#5A4558"/>
-    <path d="M50 376c84-30 150-14 214 6s126 14 198-14v94H50z" fill="#1A2138"/>
-  </g>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#night)"/>
+  <circle cx="596" cy="512" r="222" fill="#8FD3E0" mask="url(#behind)"/>
+  <circle cx="432" cy="512" r="222" fill="url(#sun)"/>
 </svg>

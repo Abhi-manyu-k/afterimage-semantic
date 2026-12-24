@@ -22,6 +22,7 @@ from companion import muse
 from companion.app import create_app
 from companion.db import CompanionDB
 from companion.journal import BACKUPS_KEPT, Journal
+from companion.quoting import true_quotes
 from companion.llm import LocalLLMClient, ThinkFilter
 
 
@@ -211,12 +212,41 @@ class DailyTest(unittest.TestCase):
         journal.save_day("2031-03-05", "The ladder is back in the orchard.")
         self.assertEqual(muse.echo(journal, "2031-03-05")["date"], "2031-03-01")
 
-    def test_model_may_choose_a_line_but_not_invent_one(self) -> None:
+    def test_a_finished_page_has_its_line_at_once(self) -> None:
+        """Choosing the line to keep never waits for the model, however slow or broken that is."""
+        fake = self.model("never asked")
         body = "The kettle clicked off by itself. Nobody had touched the switch since noon."
-        real = LocalLLMClient(self.model("“Nobody had touched the switch since noon.”").url)
-        self.assertEqual(muse.suggest_line(real, body), "Nobody had touched the switch since noon.")
-        invented = LocalLLMClient(self.model("The kettle sang of loss.").url)
-        self.assertIn(muse.suggest_line(invented, body), body)
+        with self.client() as c:
+            c.put("/api/days/2031-03-01", json={"body": body})
+            c.post("/api/companion/connect", json={"enabled": True, "endpoint": fake.url, "model": "tiny-chat"})
+            self.assertIn(c.post("/api/days/2031-03-01/line", json={"skip": 0}).json()["line"], body)
+            self.assertFalse(c.post("/api/days/2031-03-02/opening", json={"skip": 0}).json()["from_model"])
+        self.assertEqual(fake.requests, [])
+
+    def test_whatever_is_in_quotation_marks_is_on_the_page(self) -> None:
+        page = "Your mother's house has a new door. Green. I knocked, out of habit.\n\nI keep walking past the tide clock. It is still wrong."
+        for said, right in (
+            ('"I kept walking past the tide clock." She steps around it.', "“I keep walking past the tide clock.” She steps around it."),
+            ("“out of habit,” she says", "“out of habit,” she says"),
+            ("The “green” one, and “the bell that never rang” too.", "The “green” one, and the bell that never rang too."),
+            ("“Your mother's house has a new door. Green.” Why?", "“Your mother's house has a new door. Green.” Why?"),
+            ("It never ends. “It is still", "It never ends. “It is still"),
+        ):
+            for size in (1, 4, 80):
+                parts = [{"text": said[i:i + size]} for i in range(0, len(said), size)] + [{"done": True}]
+                events = list(true_quotes(parts, page))
+                self.assertEqual("".join(e.get("text", "") for e in events), right)
+                self.assertEqual(events[-1], {"done": True})
+
+    def test_a_line_the_companion_made_up_is_no_truer_the_second_time(self) -> None:
+        fake = self.model("You wrote “the bell that never rang” here.")
+        with self.client() as c:
+            c.put("/api/days/2031-03-01", json={"body": "I put the box on the table."})
+            c.post("/api/companion/connect", json={"enabled": True, "endpoint": fake.url, "model": "tiny-chat"})
+            for ask, marks in (("What is here?", False), ("Are you sure?", False), ("I did say the bell that never rang.", True)):
+                said = c.post("/api/days/2031-03-01/talk", json={"text": ask}).text
+                self.assertIn("the bell that never rang", said)
+                self.assertEqual("\\u201c" in said or "“" in said, marks, ask)
 
     # The local model
 

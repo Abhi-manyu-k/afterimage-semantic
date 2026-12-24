@@ -1,27 +1,29 @@
 // World: finding out who and what is in the scraps. One question at a time, answered in the writer's own words.
 import { openGather, initGather } from "./gather.js";
-import { Heavens } from "./heavens.js";
-import { Talk, talks } from "./talk.js";
+import { Talk, askFor, talks, wakeModel } from "./talk.js";
 import { startPiece } from "./letters.js";
-import { $, api, askText, attempt, esc, send, showToast, todayDate, unsaved } from "./util.js";
+import { $, api, askText, attempt, send, showToast, slideOver, todayDate, unsaved } from "./util.js";
 
 const KIND = { person: "Person", place: "Place", thing: "Thing", law: "Way of this world" };
-const SOURCE = { obsidian: "From Obsidian", notes: "From Notes", file: "From a file", paste: "Pasted in", today: "From a morning page", written: "Written here", answer: "Your answer" };
+const GROUPS = [["person", "People"], ["place", "Places"], ["thing", "Things"], ["law", "Ways of this world"]];
+const SOURCE = { obsidian: "From Obsidian", notes: "From Notes", file: "From a file", paste: "Pasted in", today: "From a morning page", written: "Written here", answer: "Your answer", piece: "From your pieces" };
 const ASKS = [["unknown", "What don't I know yet?"], ["clash", "Do my notes disagree?"], ["whatif", "What if…"], ["scene", "Which moment is a scene?"]];
 
-let heavens;
 let goTo;
+let openSettings;
 let talk;
 let world = null;
 let step = null;
 let subject = ""; // the figure whose panel is open
 let shownStar = "";
+let behind = ""; // the figure to go back to when that scrap is closed
+let loose = false; // looking at the notes that are about nobody yet
 let resting = false; // the guide is put away
 let turn = 0; // so a slow answer never lands on a newer question
 let reading = false;
 
 const open = () => document.body.dataset.room === "world";
-const connected = () => ["ready", "away", "waking"].includes(document.body.dataset.model);
+const connected = () => (document.body.dataset.model || "off") !== "off";
 const figure = (id) => world.figures.find((f) => f.id === id);
 
 // What was waved away stays away until tomorrow.
@@ -35,10 +37,102 @@ function waved(add) {
 }
 const draftKey = () => `afterimage.answer.${world.book}.${step.key}`;
 
-async function refresh(arriving = []) {
+async function refresh(fresh = "") {
   world = await api("/api/world");
-  heavens.setWorld(world, { arriving });
+  $("world").classList.toggle("bare", !world.figures.length);
   $("world").classList.toggle("unlit", !world.stars.length && !world.figures.length);
+  draw(fresh);
+}
+
+// What the writer has put together ------------------------------------
+
+const make = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e; };
+const said = (id) => (id === "story" ? "Your story" : figure(id)?.said || "");
+const drifting = () => world.stars.filter((s) => !s.figures.length && !s.owner && s.source !== "piece");
+
+function nameButton(id, label = figure(id).name) {
+  const b = make("button", { type: "button", textContent: label, dir: "auto", onclick: () => attempt(() => (subject === id ? closeSide() : openFigure(id))) });
+  b.dataset.kind = id === "story" ? "story" : figure(id).kind;
+  return b;
+}
+
+/** Everything in the middle and on the left. `fresh` is a scrap or a name that has just been kept, so it can be seen landing. */
+function draw(fresh = "") {
+  const about = subject || behind;
+  const list = $("index-list");
+  const at = list.scrollTop;
+  const entry = (id, label) => {
+    const b = nameButton(id, label);
+    if (about === id) b.setAttribute("aria-current", "true");
+    if (fresh && (id === fresh || world.stars.some((s) => s.id === fresh && s.owner === id))) b.classList.add("fresh");
+    return b;
+  };
+  list.replaceChildren(entry("story", "Your story"));
+  for (const [kind, title] of GROUPS) {
+    const some = world.figures.filter((f) => f.kind === kind);
+    if (some.length) list.append(make("h2", { textContent: title }), ...some.map((f) => entry(f.id)));
+  }
+  const others = world.names.slice(0, 6);
+  if (others.length) {
+    list.append(make("h2", { textContent: "Also in your pages" }), ...others.map((n) => make("button", { type: "button", className: "unplaced", textContent: n.name, dir: "auto", onclick: () => { turn++; hideGuide(false); show({ ...n, kind: "name", guess: n.kind, key: `name:${n.name}` }); } })));
+  }
+  if (drifting().length) {
+    const b = make("button", { type: "button", className: "unplaced", textContent: "Notes about no one yet", onclick: () => { loose = !loose; closeSide(); draw(); } });
+    if (loose) b.setAttribute("aria-current", "true");
+    list.append(make("h2"), b);
+  }
+  list.scrollTop = at;
+
+  const box = $("world-threads");
+  const same = box.dataset.about === `${about}${loose}`;
+  const was = box.scrollTop;
+  box.dataset.about = `${about}${loose}`;
+  if (loose && !about) box.replaceChildren(make("h2", { textContent: "Notes about no one yet" }), ...drifting().map((s) => make("button", { type: "button", className: "thread-line", textContent: s.excerpt, dir: "auto", onclick: () => attempt(() => openStar(s.id)) })));
+  else box.replaceChildren(...together(about, fresh));
+  box.scrollTop = same ? was : 0;
+  box.querySelector(".thread.fresh")?.scrollIntoView({ block: "nearest" });
+}
+
+function together(about, fresh) {
+  const here = world.threads.filter((t) => !about || t.a === about || t.b === about);
+  const shown = new Set();
+  const rows = [];
+  for (const t of here) {
+    // One line can hold several names. It is shown once, for the pair it says most about.
+    const lines = about ? t.lines : [...t.lines].sort((x, y) => shown.has(x.line) - shown.has(y.line));
+    if (!about && shown.has(lines[0].line)) continue;
+    shown.add(lines[0].line);
+    rows.push(thread(t, lines, about, fresh));
+  }
+  const title = about && about !== "story" ? make("h2", { dir: "auto", textContent: `${said(about).replace(/^./u, (c) => c.toUpperCase())} and…` }) : make("h2", { textContent: "Together, in your own words" });
+  if (!rows.length) {
+    return about === "story" || !world.figures.length ? [] : [title, make("p", { className: "no-lines", textContent: about ? "Nobody and nothing else shares a line with this one yet." : "When two of these names share a line, in a page or in an answer, the line will be here." })];
+  }
+  const out = [title, ...rows];
+  if (!about && world.apart.length) {
+    out.push(make("h2", { textContent: "Not on a page together yet" }), make("p", { className: "thread-apart" }, ...world.apart.map(([a, b]) => make("button", {
+      type: "button", textContent: `${figure(a).name} and ${said(b)}`, dir: "auto", title: "Write a page with both of them", onclick: () => writeScene(`Put ${said(a)} and ${said(b)} in one room.`),
+    }))));
+  }
+  return out;
+}
+
+function thread(t, lines, about, fresh) {
+  const one = (e) => [
+    make("button", { type: "button", className: "thread-line", textContent: `“${e.line}”`, dir: "auto", onclick: () => attempt(() => (e.star ? openStar(e.star, e.line) : openFigure(figure(t.a).kind === "law" ? t.a : t.b))) }),
+    make("p", { className: "thread-from", textContent: e.label, dir: "auto" }),
+  ];
+  // A way of this world is its own line, so it is not written out twice.
+  const who = [t.a, t.b].filter((id) => id !== about && figure(id).name !== lines[0].line);
+  const row = make("article", { className: "thread" }, ...one(lines[0]));
+  if (who.length) row.prepend(make("p", { className: "thread-names" }, ...who.flatMap((id, i) => (i ? [" and ", nameButton(id)] : [nameButton(id)]))));
+  if (fresh && lines.some((e) => e.star === fresh)) row.classList.add("fresh");
+  if (lines.length > 1) {
+    const more = make("button", { type: "button", className: "thread-more", textContent: lines.length === 2 ? "One more line" : `${lines.length - 1} more lines` });
+    more.onclick = () => more.replaceWith(...lines.slice(1).flatMap(one));
+    row.append(more);
+  }
+  return row;
 }
 
 // The guide -----------------------------------------------------------
@@ -47,7 +141,7 @@ async function nextStep() {
   const mine = ++turn;
   const got = await send("POST", "/api/world/next", { focus: subject, skip: waved() });
   if (mine !== turn || !open()) return;
-  // Nothing left to ask about this one: look at the whole sky again.
+  // Nothing left to ask about this one.
   if (got.step.kind === "rest" && subject) got.step = { kind: "rest", key: "rest", about: subject };
   show(got.step);
 }
@@ -71,10 +165,9 @@ function show(next) {
     box.value = localStorage.getItem(draftKey()) || "";
     box.placeholder = tell.hint;
     grow(box);
-    if (!resting && open() && !document.querySelector("dialog[open]")) box.focus({ preventScroll: true });
+    const talking = subject && $("world-side").dataset.tab === "talk"; // the cursor is in the conversation
+    if (!resting && open() && !talking && !document.querySelector("dialog[open]")) box.focus({ preventScroll: true });
   }
-  heavens.mark(step.kind === "loose" ? step.star_id : null);
-  if (!subject && !shownStar) heavens.attend(step.kind === "question" || step.kind === "scene" ? step.owner : null);
   guide.classList.remove("arriving");
   void guide.offsetWidth;
   guide.classList.add("arriving");
@@ -82,8 +175,8 @@ function show(next) {
 
 const TELL = {
   gather: () => ({
-    ask: "You already have the stars.",
-    why: "Every scrap in Notes, in Obsidian, in a drawer is one of them. Bring them in and see who's been living there.",
+    ask: "Who and what is in this book?",
+    why: "Bring in what you have, from Notes or Obsidian or a drawer. The names in it come up here, each with the lines they are in.",
     actions: [button("Bring in my notes", openGather, "primary"), button("I have nothing written yet", () => show({ kind: "new", key: "new:person", new_kind: "person", question: "Who can you already see?", why: "A name is enough. If there isn't one yet, “the ferryman” or “my aunt, sort of” will do." }))],
   }),
   name: (s) => {
@@ -91,22 +184,22 @@ const TELL = {
     const others = world.names.filter((n) => n.name !== s.name && !waved().includes(`name:${n.name}`)).slice(0, 5);
     const row = document.createElement("span");
     row.className = "guide-others";
-    if (others.length) row.append("Also in your notes ", ...others.map((n) => button(n.name, () => { turn++; show({ ...n, kind: "name", guess: n.kind, key: `name:${n.name}` }); }, "plain")));
+    if (others.length) row.append("Also in your pages ", ...others.map((n) => button(n.name, () => { turn++; show({ ...n, kind: "name", guess: n.kind, key: `name:${n.name}` }); }, "plain")));
     return {
       ask: s.name,
       quote: s.line ? `“${s.line}”` : "",
-      why: `In ${s.count === 1 ? "one" : s.count} of your scraps. Who or what is this?`,
+      why: `In ${s.count === 1 ? "one" : s.count} of your pages and notes. Who or what is this?`,
       actions: [...kinds.map(([kind, label], i) => button(label, () => nameIt(kind, s.name), i ? "" : "primary")), button("Not a name", () => dismissName(s), "plain"), row],
     };
   },
   question: (s) => ({
-    ask: s.question, why: s.why, hint: "In your own words. A fragment is fine.",
+    ask: s.question, quote: s.quote ? `“${s.quote}”` : "", why: s.why, hint: "In your own words. A fragment is fine.",
     actions: [button("Keep it", keep, "primary keep"), button("Something else", skip, "plain"),
       button("Ask me differently", askDifferently, "plain echo"), button("Three what-ifs", whatIfs, "plain echo")],
   }),
   new: (s) => ({
     ask: s.question, why: s.why, hint: s.new_kind === "law" ? "Say it the way someone there would." : "A name, or what you call them for now.",
-    actions: [button("Put it in the sky", keep, "primary keep"), button("Something else", skip, "plain")],
+    actions: [button("Add it", keep, "primary keep"), button("Something else", skip, "plain")],
   }),
   loose: (s) => {
     const row = document.createElement("span");
@@ -119,7 +212,7 @@ const TELL = {
     }));
     return {
       ask: "Who is this one about?", quote: s.body, why: "",
-      actions: [row, button("Someone new", () => nameSomething(s.star_id), "plain"), button("Leave it drifting", skip, "plain")],
+      actions: [row, button("Someone new", () => nameSomething(s.star_id), "plain"), button("Leave it for now", skip, "plain")],
     };
   },
   scene: (s) => ({
@@ -129,10 +222,13 @@ const TELL = {
   }),
   rest: (s) => ({
     ask: s.about ? "That's all I'd ask about this one for now." : "That's enough for one night.",
-    why: s.about ? "" : "Everything you've said is up there, and it will keep. The next question is waiting in the writing.",
-    actions: s.about ? [button("Back to the whole sky", closeSide, "primary")] : [button("Write today's page", () => goTo("today", todayDate()), "primary"), button("Bring in more notes", openGather, "plain"), button("Ask me anyway", () => { localStorage.removeItem(wavedKey()); attempt(nextStep); }, "plain")],
+    why: s.about ? "" : "What you've said comes back under a page whenever you write about it. The next question is waiting in the writing.",
+    actions: s.about ? [button("Back to everyone", closeSide, "primary")] : [button("Write today's page", () => goTo("today", todayDate()), "primary"), button("Bring in more notes", openGather, "plain"), button("Ask me anyway", () => { localStorage.removeItem(wavedKey()); attempt(nextStep); }, "plain")],
   }),
 };
+
+/** A question about one of their own lines means nothing without the line. */
+const inFull = (s) => (s.quote ? `“${s.quote}” ${s.question}` : s.question);
 
 function grow(box) { box.style.height = "auto"; box.style.height = `${box.scrollHeight}px`; }
 
@@ -146,22 +242,19 @@ async function keep() {
   const box = $("guide-text");
   const body = box.value.trim();
   if (!body) return box.focus();
-  const from = box.getBoundingClientRect();
   const asked = step;
   const key = draftKey();
   $("guide-actions").querySelectorAll("button").forEach((b) => (b.disabled = true));
   const made = await attempt(async () => (asked.kind === "new"
     ? { figure: (await send("POST", "/api/world/figures", { kind: asked.new_kind, name: body })).figure_id }
-    : { star: (await send("POST", "/api/world/answers", { owner: asked.owner, key: asked.question_key, question: asked.question, body })).star_id }));
+    : { star: (await send("POST", "/api/world/answers", { owner: asked.owner, key: asked.question_key, question: inFull(asked), body })).star_id }));
   if (!made) return $("guide-actions").querySelectorAll("button").forEach((b) => (b.disabled = false));
   localStorage.removeItem(key);
   box.value = "";
   $("guide").classList.add("leaving");
   await attempt(async () => {
-    await refresh();
-    if (made.star) heavens.launch(made.star, from.left + Math.min(from.width / 2, 200), from.top);
+    await refresh(made.star || made.figure);
     if (subject) await fillFigure();
-    await new Promise((ok) => setTimeout(ok, made.star ? 1100 : 700));
     await nextStep();
   });
   $("guide").classList.remove("leaving");
@@ -170,14 +263,11 @@ async function keep() {
 async function askDifferently() {
   const mine = ++turn;
   const usual = step;
-  const wait = $("guide-ask").textContent;
-  $("guide-ask").classList.add("thinking");
-  const got = await attempt(() => send("POST", "/api/world/ask", { owner: usual.owner, question: usual.question }));
-  $("guide-ask").classList.remove("thinking");
-  if (mine !== turn || step !== usual) return;
-  if (!got?.question) { $("guide-ask").textContent = wait; showToast("Your companion couldn't find another way to ask. Try again in a moment."); return; }
-  step = { ...usual, question: got.question };
+  const got = await askFor("/api/world/ask", { owner: usual.owner, question: inFull(usual) }, $("guide-ideas"), { again: askDifferently, settings: openSettings });
+  if (!got || mine !== turn || step !== usual) return;
+  step = { ...usual, question: got.question, quote: "" };
   $("guide-ask").textContent = got.question;
+  $("guide-quote").textContent = "";
   $("guide-why").textContent = "Asked by your companion, from your own notes.";
   $("guide-text").focus();
 }
@@ -186,14 +276,13 @@ async function whatIfs() {
   const mine = ++turn;
   const usual = step;
   const box = $("guide-ideas");
-  box.innerHTML = `<p class="said it waiting" aria-label="Thinking"></p>`;
-  const got = await attempt(() => send("POST", "/api/world/whatif", { owner: usual.owner, question: usual.question }));
-  if (mine !== turn || step !== usual) return;
-  if (!got?.ideas.length) { box.replaceChildren(); showToast("No what-ifs came back this time. Try again in a moment."); return; }
+  const got = await askFor("/api/world/whatif", { owner: usual.owner, question: inFull(usual) }, box, { again: whatIfs, settings: openSettings });
+  if (!got || mine !== turn || step !== usual) return;
   // Choosing one makes it the question. The answer is still the writer's.
   box.replaceChildren(...got.ideas.map((idea) => button(idea, () => {
-    step = { ...usual, question: idea };
+    step = { ...usual, question: idea, quote: "" };
     $("guide-ask").textContent = idea;
+    $("guide-quote").textContent = "";
     $("guide-why").textContent = "So, what then?";
     box.replaceChildren();
     $("guide-text").focus();
@@ -205,11 +294,8 @@ async function nameIt(kind, name, starId = "") {
   if (!made) return;
   $("guide").classList.add("leaving");
   await attempt(async () => {
-    await refresh();
-    // Watch the stars gather before the next question comes.
-    if (!subject && !shownStar) heavens.attend(made.figure_id);
+    await refresh(made.figure_id);
     if (shownStar) await openStar(shownStar);
-    await new Promise((ok) => setTimeout(ok, 2300));
     await nextStep();
   });
   $("guide").classList.remove("leaving");
@@ -226,10 +312,7 @@ async function dismissName(s) {
 async function tie(starId, figureId) {
   await attempt(async () => {
     await send("POST", `/api/world/stars/${starId}/link`, { figure_id: figureId, on: true });
-    await refresh();
-    heavens.mark(null);
-    heavens.attend(figureId);
-    await new Promise((ok) => setTimeout(ok, 1400));
+    await refresh(figureId);
     await nextStep();
   });
 }
@@ -258,15 +341,14 @@ export function hideGuide(away = !resting) {
   resting = away;
   $("world").classList.toggle("gazing", resting);
   $("guide").inert = resting;
+  $("guide-toggle").textContent = resting ? "Ask me something" : "Hide the question";
   if (!resting && !$("guide-field").classList.contains("hidden")) $("guide-text").focus();
 }
 
 // The panel -----------------------------------------------------------
 
-const ROOM = () => Math.min(400, innerWidth * 0.92);
-
 function openSide(which) {
-  document.body.classList.add("side-open");
+  slideOver(["world-threads", "guide"], () => document.body.classList.add("side-open"));
   $("world-side").inert = false;
   $("side-figure").classList.toggle("hidden", which !== "figure");
   $("side-star").classList.toggle("hidden", which !== "star");
@@ -276,11 +358,12 @@ export function closeSide() {
   if (!subject && !shownStar) return false;
   saveKnown();
   talk.stop();
-  subject = shownStar = "";
-  document.body.classList.remove("side-open");
+  const back = shownStar && behind;
+  subject = shownStar = behind = "";
+  if (back && figure(back)) { attempt(() => openFigure(back)); return true; }
+  slideOver(["world-threads", "guide"], () => document.body.classList.remove("side-open"));
   $("world-side").inert = true;
-  heavens.mark(null);
-  heavens.focus(null, 0);
+  draw();
   attempt(nextStep);
   return true;
 }
@@ -317,7 +400,7 @@ async function removeStar(id) {
   await send("PATCH", `/api/world/stars/${id}`, { gone: true });
   await refresh();
   if (shownStar === id) closeSide(); else if (subject) await fillFigure();
-  showToast("Removed from the sky.", { label: "Undo", run: () => attempt(async () => { await send("PATCH", `/api/world/stars/${id}`, { gone: false }); await refresh([id]); if (subject) await fillFigure(); }) });
+  showToast("Removed.", { label: "Undo", run: () => attempt(async () => { await send("PATCH", `/api/world/stars/${id}`, { gone: false }); await refresh(id); if (subject) await fillFigure(); }) });
 }
 
 function heading(text) { return Object.assign(document.createElement("h3"), { textContent: text }); }
@@ -342,15 +425,14 @@ async function fillFigure() {
     item.append(Object.assign(document.createElement("p"), { className: "known-ask", textContent: a.question, dir: "auto" }), editable(a.id, a.body, a.question));
     box.append(item);
   }
-  if (!d.answers.length) box.append(Object.assign(document.createElement("p"), { className: "known-none", textContent: kind === "story" ? "Each time you work out a little more of the story, the moon grows." : d.stars.length ? "Nothing decided yet. Here is what your notes already say." : "Nothing yet. The question under the stars is a place to begin." }));
+  if (!d.answers.length) box.append(Object.assign(document.createElement("p"), { className: "known-none", textContent: kind === "story" ? "What you work out about the story is kept here." : d.stars.length ? "Nothing decided yet. Here is what your pages already say." : "Nothing yet. The question beside this is a place to begin." }));
   if (d.stars.length) {
-    box.append(heading(kind === "story" ? "Around it" : "In your scraps"));
+    box.append(heading(kind === "story" ? "Around it" : "Where it comes up"));
     const add = (s) => {
       const b = document.createElement("button");
-      Object.assign(b, { type: "button", className: "scrap", onclick: () => attempt(() => openStar(s.id)) });
-      b.append(Object.assign(document.createElement("span"), { textContent: s.body }));
-      b.onmouseenter = b.onfocus = () => heavens.mark(s.id);
-      b.onmouseleave = b.onblur = () => heavens.mark(null);
+      Object.assign(b, { type: "button", className: "scrap", onclick: () => attempt(() => openStar(s.id, s.lines[0])) });
+      b.append(make("small", { textContent: s.label, dir: "auto" }), ...s.lines.slice(0, 3).map((line) => make("span", { textContent: line, dir: "auto" })));
+      if (s.lines.length > 3) b.append(make("small", { textContent: s.lines.length === 4 ? "and one more line" : `and ${s.lines.length - 3} more lines` }));
       return b;
     };
     box.append(...d.stars.slice(0, 40).map(add));
@@ -360,51 +442,51 @@ async function fillFigure() {
       box.append(rest);
     }
   }
-  if (d.near.length) {
-    const row = document.createElement("p");
-    row.className = "side-near";
-    for (const n of d.near) {
-      const b = Object.assign(document.createElement("button"), { type: "button", textContent: n.name, dir: "auto", onclick: () => attempt(() => openFigure(n.id)) });
-      b.dataset.kind = figure(n.id)?.kind;
-      row.append(b);
-    }
-    box.append(heading("Often close by"), row);
-  }
   box.scrollTop = at;
 }
 
 function tab(name) {
   $("world-side").dataset.tab = name;
   for (const b of $("side-tabs").children) b.setAttribute("aria-selected", String(b.value === name));
-  if (name === "talk") attempt(async () => { talk.show((await api(`/api/world/figures/${subject}/talk`)).messages); if (connected()) talk.input.focus(); });
+  if (name === "talk" && connected()) wakeModel();
+  const id = subject;
+  if (name === "talk" && id) attempt(async () => {
+    const { messages } = await api(`/api/world/figures/${id}/talk`);
+    if (subject !== id) return; // closed, or someone else by now
+    talk.show(messages);
+    if (connected()) talk.input.focus();
+  });
 }
 
-export async function openFigure(id) {
+export async function openFigure(id, view = "know") {
   await saveKnown();
   const again = subject === id;
   subject = id;
-  shownStar = "";
-  heavens.mark(null);
+  shownStar = behind = "";
+  loose = false;
   openSide("figure");
-  heavens.focus(id, ROOM());
-  if (!again) { $("side-know").scrollTop = 0; tab("know"); }
+  draw();
+  if (!again) { $("side-know").scrollTop = 0; tab(view); }
   await fillFigure();
   if (!again) await nextStep();
 }
 
-export async function openStar(id) {
+/** One page or note, with the line that brought the writer here. */
+export async function openStar(id, line = "") {
   await saveKnown();
   const star = await api(`/api/world/stars/${id}`);
   if (star.owner) return openFigure(star.owner);
+  const page = star.source === "piece"; // a page of the book is read here and changed where it lives
+  if (subject) behind = subject;
   subject = "";
   shownStar = id;
   openSide("star");
-  heavens.focus(star.figures[0] || null, ROOM());
-  heavens.mark(id);
   $("world-side").dataset.kind = "haze";
   $("star-source").textContent = SOURCE[star.source] || "";
   $("star-title").textContent = star.title;
-  $("star-body").replaceChildren(editable(id, star.body, "This scrap"));
+  $("star-body").replaceChildren(page ? make("p", { className: "star-page", dir: "auto" }, ...withLine(star.body, line)) : editable(id, star.body, "This note"));
+  $("star-scroll").scrollTop = 0;
+  $("star-body").querySelector("mark")?.scrollIntoView({ block: "center" });
   $("star-about").replaceChildren(...world.figures.filter((f) => f.kind !== "story").map((f) => {
     const b = Object.assign(document.createElement("button"), { type: "button", textContent: f.name, dir: "auto" });
     b.dataset.kind = f.kind;
@@ -417,9 +499,17 @@ export async function openStar(id) {
     });
     return b;
   }), Object.assign(document.createElement("button"), { type: "button", className: "add", textContent: "Someone new…", onclick: () => nameSomething(id) }));
-  $("star-scene").onclick = () => writeScene("", { title: star.title, body: star.body });
-  $("star-scene").textContent = world.letters ? "Make it a piece" : "Open as a page in the book";
+  $("star-scene").onclick = () => (page ? goTo(world.letters ? "letters" : "book", id) : writeScene("", { title: star.title, body: star.body }));
+  $("star-scene").textContent = page ? "Open the page" : world.letters ? "Make it a piece" : "Open as a page in the book";
+  $("star-remove").classList.toggle("hidden", page);
   $("star-remove").onclick = () => attempt(() => removeStar(id));
+}
+
+/** The page, with the line marked where it stands. */
+function withLine(body, line) {
+  const words = line.replace(/…$/, "").trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const found = words.length ? body.match(new RegExp(words.join("\\s+"))) : null;
+  return found ? [body.slice(0, found.index), make("mark", { textContent: found[0] }), body.slice(found.index + found[0].length)] : [body];
 }
 
 async function changeFigure(body) {
@@ -430,7 +520,7 @@ async function changeFigure(body) {
     if (body.gone) {
       const name = $("side-name").textContent;
       closeSide();
-      showToast(`${name} is gone. Every scrap is still here.`, { label: "Undo", run: () => attempt(async () => { await send("PATCH", `/api/world/figures/${id}`, { gone: false }); await refresh(); await openFigure(id); }) });
+      showToast(`${name} is gone. Every page and note is still here.`, { label: "Undo", run: () => attempt(async () => { await send("PATCH", `/api/world/figures/${id}`, { gone: false }); await refresh(); await openFigure(id); }) });
     } else await fillFigure();
   });
 }
@@ -465,25 +555,17 @@ async function lookForNames() {
 
 async function arrived(ids) {
   if (!open()) await goTo("world");
-  subject = shownStar = "";
+  if (subject || shownStar) { behind = ""; closeSide(); }
   hideGuide(false);
-  $("guide").classList.add("leaving");
-  await attempt(async () => {
-    await refresh(ids);
-    heavens.focus(null, 0);
-    await new Promise((ok) => setTimeout(ok, heavens.still ? 0 : Math.min(4200, ids.length * 130) + 900));
-    await nextStep();
-  });
-  $("guide").classList.remove("leaving");
+  await attempt(async () => { await refresh(ids.at(-1)); await nextStep(); });
   lookForNames();
 }
 
 // Coming and going ----------------------------------------------------
 
 export async function showWorld(id) {
-  heavens.show(true);
-  $("world-tip").classList.add("hidden");
-  subject = shownStar = "";
+  subject = shownStar = behind = "";
+  loose = false;
   document.body.classList.remove("side-open");
   $("world-side").inert = true;
   await refresh();
@@ -497,33 +579,17 @@ export async function leaveWorld() {
   await saveKnown();
   talk.stop();
   turn++;
-  heavens.show(false);
   document.body.classList.remove("side-open");
 }
 
 export function talkInWorld() {
-  attempt(async () => { if (!subject) await openFigure(step?.owner || "story"); tab($("world-side").dataset.tab === "talk" ? "know" : "talk"); });
+  if (subject) return tab($("world-side").dataset.tab === "talk" ? "know" : "talk");
+  attempt(() => openFigure(step?.owner || "story", "talk"));
 }
 
-export function initWorld({ sky, openSettings, goTo: go }) {
+export function initWorld({ openSettings: settings, goTo: go }) {
   goTo = go;
-  heavens = new Heavens({
-    canvas: $("heavens"), labels: $("world-names"), sky,
-    onStar: (id) => attempt(() => openStar(id)),
-    onFigure: (id) => attempt(() => openFigure(id)),
-    onEmpty: () => { if (!closeSide()) heavens.focus(null, 0); },
-    onHover: (star) => {
-      const tip = $("world-tip");
-      tip.classList.toggle("hidden", !star || star.id === shownStar);
-      if (!star) return;
-      tip.textContent = star.data.excerpt;
-      const at = heavens.toScreen(star);
-      const half = Math.min(170, innerWidth / 2 - 12);
-      tip.style.left = `${Math.max(half + 12, Math.min(innerWidth - half - 12, at.x))}px`;
-      tip.style.top = `${at.y + (at.y > innerHeight * 0.4 ? -16 : 18)}px`;
-      tip.classList.toggle("above", at.y > innerHeight * 0.4);
-    },
-  });
+  openSettings = settings;
   talk = new Talk($("side-talk"), { where: () => `/api/world/figures/${subject}/talk`, before: saveKnown, settings: openSettings, asks: ASKS, hint: "Think out loud" });
   talks.push(talk);
   initGather({ onBrought: arrived });
@@ -534,8 +600,7 @@ export function initWorld({ sky, openSettings, goTo: go }) {
     if (e.key !== "Enter" || e.isComposing) return;
     if (e.metaKey || e.ctrlKey || (step.kind === "new" && step.new_kind !== "law" && !e.shiftKey)) { e.preventDefault(); keep(); }
   });
-  $("guide-hide").onclick = () => hideGuide(true);
-  $("guide-show").onclick = () => hideGuide(false);
+  $("guide-toggle").onclick = () => hideGuide();
   $("world-bring").onclick = openGather;
   $("world-name").onclick = () => nameSomething(shownStar);
   $("side-close").onclick = closeSide;
@@ -552,7 +617,7 @@ export function initWorld({ sky, openSettings, goTo: go }) {
   $("side-rename").onclick = async () => { const name = await askText("What are they called now?", { value: $("side-name").textContent }); if (name) changeFigure({ name }); };
   $("side-also").onclick = async () => {
     const now = $("side-aka").textContent.replace(/^Also /, "");
-    const names = await askText("What else do your notes call them?", { value: now, hint: "Separate several with commas. Every scrap that uses one will join them." });
+    const names = await askText("What else do your pages call them?", { value: now, hint: "Separate several with commas. Every page that uses one will count." });
     if (names !== null) changeFigure({ aliases: names.split(",").map((n) => n.trim()).filter(Boolean) });
   };
   $("side-gone").onclick = () => changeFigure({ gone: true });

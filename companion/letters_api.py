@@ -11,8 +11,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import muse
+from .asking import told
 from .letters import Letters
 from .llm import LocalLLMClient
+from .quoting import as_written
+from .world import World
 
 if TYPE_CHECKING:
     from .app import AppContext
@@ -94,13 +97,31 @@ class Place(BaseModel):
 
 
 class Talk(BaseModel):
-    ask: Literal["unsaid", "alive", "voice", "reader", "drift"] | None = None
+    ask: Literal["unsaid", "alive", "voice", "reader", "drift", "next", "back", "missing", "together"] | None = None
     text: str = Field(default="", max_length=20_000)
     shown: str = Field(default="", max_length=20_000)
 
 
+ALL = "all"  # the conversation about every piece at once
+ABOUT_ALL = {
+    "next": (
+        "Suggest one thing I could write next. Choose one small thing above, an object, a place or a remark, that is mentioned once and never explained. "
+        "Say what it is, where it came up, and what about it hasn't been told yet. One sentence, 15 to 30 words, beginning with “You could”. "
+        "Don't make up anything that happened, don't say whether to write it as a scene, a letter or anything else, and don't write it for me."),
+    "back": (
+        "What keeps coming back in these pages without my pointing at it? Choose one plain thing, an object, a sound or a word, that is in at least two of them. "
+        "Name it. Then quote a few words from one page and a few from another, saying which pages. Then ask me one short question about what it is doing there. No theories."),
+    "missing": (
+        "Who or what do these pages keep mentioning and never show? Name it, quote the few words that mention it, and ask me one question about it."),
+    "together": (
+        "Which two of these pages belong beside each other? Quote a few words from each, then say in one sentence what happens to them when they are read together."),
+}
+
+
 def question(letters: Letters, piece_id: str, ask: str) -> tuple[str, str]:
     """What the model is shown, and what it is asked, for one of the ready-made questions. Names do better than roles."""
+    if piece_id == ALL:
+        return letters.about_all(), ABOUT_ALL[ask]
     piece = letters.piece(piece_id)
     sender = piece["from"] or "the person writing"
     reader = piece["to"] or next((p["name"] for p in letters.about()["people"] if p["name"] != sender), "the other one")
@@ -110,12 +131,12 @@ def question(letters: Letters, piece_id: str, ask: str) -> tuple[str, str]:
             f"Which one sentence in this {kind} is most alive? Quote it exactly, then say in one sentence what it does that the lines around it don't. "
             "If something from elsewhere in my own pages belongs beside it, quote a few words of that too.")
     if ask == "unsaid" and not piece["from"]:
-        return letters.as_text(piece_id, only=("near",)), (
+        return letters.as_text(piece_id, only=("facts", "near")), (
             f"This {kind} is stepping around something. Find the place where you can feel it: a subject dropped too fast, an odd detail, a joke in the wrong spot. "
             "Reply in this order. First quote that place, under fifteen words. Then one sentence on what is being stepped around. "
             "Then one question for me, the writer, that the page doesn't already answer.")
     if ask == "unsaid":
-        return letters.as_text(piece_id, only=("answers",)), (
+        return letters.as_text(piece_id, only=("answers", "facts")), (
             f"{sender} is keeping something from {reader} in this {kind}. Find the place where you can feel it: a subject dropped too fast, an odd detail, a joke in the wrong spot. "
             f"Reply in this order. First quote that place, under fifteen words. Then one sentence on what {sender} seems to be stepping around. "
             "Then one question for me, the writer, that the page doesn't already answer.")
@@ -143,24 +164,6 @@ def question(letters: Letters, piece_id: str, ask: str) -> tuple[str, str]:
         "If there really isn't, say only that this one doesn't lean that way.")
 
 
-def one_line(text: str | None, longest: int) -> str:
-    lines = [ln.strip().strip('"“”*') for ln in (text or "").splitlines() if ln.strip()]
-    return lines[-1] if lines and len(lines[-1]) <= longest else ""
-
-
-def model_spark(llm: LocalLLMClient, letters: Letters, said: list[str] | None = None) -> str:
-    """Something to write next, suggested from what is already there. It never says what form to write it in. Empty if the model can't."""
-    tried = f"You have already suggested these, so choose something else: {' / '.join(said[-4:])}\n" if said else ""
-    result = llm.generate(
-        SYSTEM_PROMPT,
-        f"{letters.overview()}\n\n{tried}Suggest one thing I could write next. Choose one small thing above, an object, a place or a remark, that is mentioned once and never explained. "
-        "Say what it is, where it came up, and what about it hasn't been told yet. One sentence, 15 to 30 words, beginning with “You could”. "
-        "Don't make up anything that happened, don't say whether to write it as a scene, a letter or anything else, and don't write it for me.",
-        max_tokens=110, temperature=0.8, timeout=60,
-    )
-    return one_line(result["text"], 260)
-
-
 def two_doors(llm: LocalLLMClient, letters: Letters, piece_id: str) -> dict[str, str]:
     """The one line in a piece that turns with the open question, and what it says each way. Asking about one line
     both ways beats asking about each way alone: a small model then has to tell the two apart."""
@@ -178,21 +181,18 @@ def two_doors(llm: LocalLLMClient, letters: Letters, piece_id: str) -> dict[str,
     )
     said: dict[str, str] = {}
     for warmth in (0.4, 0.8):
-        text = llm.generate(SYSTEM_PROMPT, ask, max_tokens=190, temperature=warmth, timeout=90)["text"] or ""
+        text = llm.generate(SYSTEM_PROMPT, ask, max_tokens=190, temperature=warmth, timeout=240)["text"] or ""
         said = {key: value.strip().strip('"“”*').strip() for key, value in re.findall(r"^\W*(LINE|A|B)\b\W*?[:.]\s*(.+)$", text, re.M)}
         if said.get("A") and said.get("B"):
             break
     if not (said.get("A") and said.get("B")):
         return {"line": "", "one": "", "other": ""}
-    plain = lambda t: " ".join(re.findall(r"\w+", t.casefold()))
     # Only quote what is truly on the page.
-    line = said.get("LINE", "") if plain(said.get("LINE", "")) and plain(said.get("LINE", "")) in plain(f"{piece['subject']} {piece['body']}") else ""
+    line = as_written(said.get("LINE", ""), f"{piece['subject']} {piece['body']}")
     return {"line": line[:400], "one": said["A"][:400], "other": said["B"][:400]}
 
 
 def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
-    suggested: list[str] = []  # this sitting's suggestions, so the companion doesn't repeat itself
-
     def letters() -> Letters:
         return Letters(ctx.db, ctx.listener)
 
@@ -221,18 +221,6 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
     @app.post("/api/letters/spark")
     def spark(req: Skip) -> dict[str, Any]:
         return {"spark": letters().next_spark(req.skip)}
-
-    @app.post("/api/letters/ask")
-    def ask() -> dict[str, Any]:
-        llm, room = ctx.active_llm(), letters()
-        if llm is None or not room.ready():
-            return {"line": ""}
-        if not room.overview():
-            return {"line": "", "blank": True}
-        line = model_spark(llm, room, suggested)
-        if line:
-            suggested.append(line)
-        return {"line": line}
 
     @app.post("/api/letters")
     def add(req: Piece) -> dict[str, Any]:
@@ -265,10 +253,21 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
         ctx.recompute.on_manuscript_reordered()
         return letters().state()
 
+    @app.post("/api/letters/{piece_id}/settle")
+    def settle(piece_id: str) -> dict[str, Any]:
+        """The page has been put down. Its place joins World; names World doesn't know yet are pointed out."""
+        return World(ctx.db).settle(piece_id)
+
+    @app.get("/api/letters/{piece_id}/known")
+    def on_page(piece_id: str) -> dict[str, Any]:
+        """What the writer has already worked out about whoever and whatever is on this page."""
+        return {"known": World(ctx.db).on_page(piece_id)}
+
     @app.post("/api/letters/{piece_id}/doors")
-    def doors(piece_id: str) -> dict[str, Any]:
-        llm = ctx.active_llm()
-        return known(lambda: two_doors(llm, letters(), piece_id)) if llm else {"line": "", "one": "", "other": ""}
+    def doors(piece_id: str) -> StreamingResponse:
+        room = letters()
+        known(lambda: room.piece(piece_id))
+        return told(ctx.active_llm(), lambda llm: two_doors(llm, room, piece_id))
 
     @app.get("/api/letters/{piece_id}/talk")
     def heard(piece_id: str) -> dict[str, Any]:
@@ -282,9 +281,13 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.post("/api/letters/{piece_id}/talk")
     def talk(piece_id: str, req: Talk) -> StreamingResponse:
-        """The same conversation the piece has in Book, asked with loose pieces in mind."""
-        llm = ctx.active_llm()
-        page, said = known(lambda: question(letters(), piece_id, req.ask) if req.ask else (letters().as_text(piece_id), req.text.strip()))
+        """The same conversation the piece has in Book, asked with loose pieces in mind. "all" is about every piece at once."""
+        llm, room, text = ctx.active_llm(), letters(), req.text.strip()
+        if req.ask and (req.ask in ABOUT_ALL) != (piece_id == ALL):
+            raise HTTPException(status_code=400, detail="That can't be asked about this.")
+        if piece_id == ALL and not any(room.pieces()):
+            raise HTTPException(status_code=409, detail="Write one thing first, so your companion has something to go on.")
+        page, said = known(lambda: question(room, piece_id, req.ask) if req.ask else (room.about_all(text) if piece_id == ALL else room.as_text(piece_id), text))
         if not said:
             raise HTTPException(status_code=400, detail="Say something first.")
 

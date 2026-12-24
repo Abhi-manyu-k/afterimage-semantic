@@ -1,4 +1,4 @@
-import { connectModel, refreshModel } from "./talk.js";
+import { connectModel, copy, refreshModel } from "./talk.js";
 import { $, api, attempt, saveFile, send } from "./util.js";
 import { useSettings } from "./today.js";
 
@@ -18,10 +18,12 @@ function showModel(model) {
   $("model-off").classList.toggle("hidden", !model.enabled);
   $("model-endpoint").value = model.endpoint;
   $("model-with-app").classList.toggle("hidden", !model.enabled);
+  const failed = model.waking?.state === "failed";
   $("model-status").textContent = !model.enabled
     ? "Off. Connect a model running on this Mac to ask it about your pages. Your writing never leaves this computer."
+    : failed && model.waking.why === "memory" ? `${model.model} needs more memory than this Mac has free. Close a big app and try again, or use a lighter companion.`
     : model.ready
-      ? `Reading with ${model.model}, on this Mac.`
+      ? `Reading with ${model.model}, on this Mac.${model.small ? " It loads when you open it, and gives the memory back ten minutes after you stop." : ""}`
       : ["starting", "loading"].includes(model.waking?.state) ? `Waking ${model.waking.name}…`
         : model.reachable ? "Your model app is open, but no model is loaded in it." : "Your model isn't running. Open LM Studio or Ollama to wake it.";
 }
@@ -30,6 +32,22 @@ const connect = (values) => attempt(async () => {
   showModel(await connectModel(values));
   $("model-found").replaceChildren();
 });
+
+/** Something smaller, for a Mac where the usual companion is too slow or won't fit. */
+async function lighter() {
+  const box = $("model-found");
+  const got = await attempt(() => api("/api/companion/discover"));
+  if (!got) return;
+  const { lighter: small, ollama } = got.suits;
+  const here = got.servers.find((s) => s.models.includes(small.model));
+  if (here) return connect({ enabled: true, endpoint: here.endpoint, model: small.model });
+  if (!ollama) return look();
+  const p = document.createElement("p");
+  p.textContent = `${small.name} is about half the size. It wakes and answers much faster and leaves more memory for everything else. It also reads less closely, so expect it to miss more. It's a ${small.size_gb} GB download, once, and you can change back whenever you like.`;
+  const b = Object.assign(document.createElement("button"), { type: "button", className: "button primary", textContent: "Get the lighter companion" });
+  b.onclick = () => fetchIt(box, small, got.asleep, true);
+  box.replaceChildren(p, b);
+}
 
 async function look() {
   const button = $("model-look");
@@ -123,7 +141,7 @@ async function getListener() {
 }
 
 let fetching = null;
-async function fetchIt(box, suits, asleep) {
+async function fetchIt(box, suits, asleep, light = false) {
   const p = document.createElement("p");
   const bar = Object.assign(document.createElement("progress"), { max: 1, value: 0 });
   const stop = Object.assign(document.createElement("button"), { type: "button", className: "button", textContent: "Stop for now" });
@@ -140,7 +158,7 @@ async function fetchIt(box, suits, asleep) {
         if ((await api("/api/companion/discover")).servers.some((s) => s.name === "Ollama")) break;
       }
     }
-    const got = await download("/api/companion/fetch", (step) => {
+    const got = await download(`/api/companion/fetch${light ? "?lighter=true" : ""}`, (step) => {
       bar.value = step.done / step.total;
       p.textContent = `${suits.name}: ${(step.done / 1e9).toFixed(1)} of ${(step.total / 1e9).toFixed(1)} GB. You can go on writing.`;
     }, fetching.signal);
@@ -159,20 +177,22 @@ async function wake(app) {
   if (!await attempt(() => send("POST", "/api/companion/start", { app: app.id }))) return look();
   for (let i = 0; i < 45; i++) {
     await new Promise((ok) => setTimeout(ok, 1500));
-    const { model } = await api("/api/settings");
+    const { model } = await api("/api/companion").catch(() => ({ model: { waking: { state: "starting" } } }));
     if (!["starting", "loading"].includes(model.waking?.state)) break;
   }
   await look();
 }
 
-export async function openSettings() {
-  $("settings").showModal();
+export async function openSettings({ lighter: wanted = false } = {}) {
+  if (!$("settings").open) $("settings").showModal();
   await attempt(async () => {
     const [{ data_dir, listener }, model] = await Promise.all([api("/api/settings"), refreshModel()]);
     $("data-dir").textContent = data_dir;
     if (!$("listener-get").disabled) showListener(listener);
     showModel(model);
-    if (!model.enabled && !fetching) await look();
+    $("model-lighter").classList.toggle("hidden", !model.enabled || !model.small || model.model === model.lighter.model);
+    if (wanted && !fetching) await lighter();
+    else if (!model.enabled && !fetching) await look();
   });
 }
 
@@ -187,6 +207,8 @@ export function initSettings() {
     });
   });
   $("model-look").onclick = look;
+  $("model-lighter").onclick = lighter;
+  $("model-details").onclick = () => attempt(async () => copy((await api("/api/companion/details")).text));
   $("listener-get").onclick = getListener;
   $("model-off").onclick = () => connect({ enabled: false });
   $("model-manual").onsubmit = (e) => {

@@ -1,6 +1,6 @@
 // The book: chapters, letters, playlists and drafts, with its four reading tools.
 import { Paper } from "./paper.js";
-import { Talk, talks } from "./talk.js";
+import { Talk, talks, wakeModel } from "./talk.js";
 import { $, api, askText, attempt, command, countWords, esc, saveFile, send, showToast, words, unsaved } from "./util.js";
 
 let paper, talk, openSettings, goTo;
@@ -1356,7 +1356,7 @@ function bookKey(e) {
   return true;
 }
 
-const toggleCompanion = () => { setFocusMode(false); setCompanionVisible(!state.companionVisible); refreshTalk(); };
+const toggleCompanion = () => { setFocusMode(false); setCompanionVisible(!state.companionVisible); if (state.companionVisible && document.body.dataset.model !== "off") wakeModel(); else talk.stop(); refreshTalk(); };
 
 function initBook(deps) {
   ({ openSettings, goTo } = deps);

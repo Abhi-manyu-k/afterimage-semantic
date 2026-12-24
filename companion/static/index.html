@@ -64,7 +64,7 @@
       <div id="select-bar" class="hidden" role="toolbar" aria-label="Selected text">
         <button id="select-keep" type="button">Keep this line</button>
         <button id="select-ask" type="button">Ask about it</button>
-        <button id="select-star" type="button">Make it a star</button>
+        <button id="select-star" type="button">Keep it in World</button>
         <button id="select-book" type="button">Copy to book</button>
       </div>
 
@@ -102,29 +102,30 @@
     </section>
 
     <section id="world" class="room unlit" aria-label="World">
-      <canvas id="heavens" aria-hidden="true"></canvas>
-      <nav id="world-names" aria-label="Who and what is in your world"></nav>
-      <p id="world-reading" role="status"></p>
-      <div id="world-tip" class="hidden" aria-hidden="true"></div>
+      <nav id="world-index" aria-label="Who and what is in your world">
+        <div id="index-list"></div>
+        <div id="world-tools">
+          <button id="world-bring" type="button">Bring in notes</button>
+          <button id="world-name" type="button">Add a name</button>
+          <button id="guide-toggle" type="button">Hide the question</button>
+        </div>
+      </nav>
 
-      <div id="guide" aria-live="polite">
-        <button id="guide-hide" type="button">Just look</button>
-        <h1 id="guide-ask" dir="auto"></h1>
-        <p id="guide-quote"></p>
-        <p id="guide-why"></p>
-        <div id="guide-field"><textarea id="guide-text" rows="1" aria-labelledby="guide-ask" spellcheck="false" autocomplete="off"></textarea></div>
-        <div id="guide-ideas"></div>
-        <div id="guide-actions"></div>
-      </div>
-      <button id="guide-show" type="button">Ask me something</button>
-
-      <div id="world-tools">
-        <button id="world-bring" type="button">Bring in notes</button>
-        <button id="world-name" type="button">Name someone or somewhere</button>
+      <div id="world-main">
+        <div id="world-threads" role="region" aria-label="Who and what you've put together"></div>
+        <div id="guide" aria-live="polite">
+          <h1 id="guide-ask" dir="auto"></h1>
+          <p id="guide-quote"></p>
+          <p id="guide-why"></p>
+          <div id="guide-field"><textarea id="guide-text" rows="1" aria-labelledby="guide-ask" spellcheck="false" autocomplete="off"></textarea></div>
+          <div id="guide-ideas"></div>
+          <div id="guide-actions"></div>
+          <p id="world-reading" role="status"></p>
+        </div>
       </div>
 
       <aside id="world-side" aria-label="What you know" data-tab="know" inert>
-        <button id="side-close" class="icon" type="button" aria-label="Back to the whole sky"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+        <button id="side-close" class="icon" type="button" aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
         <div id="side-figure" class="hidden">
           <header class="side-head"><p id="side-kind" class="side-label"></p><h2 id="side-name" dir="auto"></h2><p id="side-aka" dir="auto"></p></header>
           <div id="side-tabs" role="tablist"><button type="button" role="tab" value="know" aria-selected="true">What you know</button><button type="button" role="tab" value="talk" aria-selected="false">Think out loud</button></div>
@@ -207,6 +208,7 @@
           <div id="letter-head"><p id="letter-line"></p><p id="letter-prompt" dir="auto"></p></div>
           <aside id="letter-beside" aria-label="What this answers"></aside>
           <div id="letter-sheet"></div>
+          <div id="letter-known" aria-label="What you already know"></div>
           <div id="letter-foot">
             <button id="letter-answer" class="guide-button glass" type="button"></button>
             <button id="letter-order" class="guide-button glass" type="button"></button>
@@ -216,7 +218,9 @@
         </div>
       </div>
       <footer id="letter-bar"><span id="letter-count"></span><span id="letter-state" role="status"></span><button id="letter-back" class="guide-button glass" type="button">Fold it away <kbd data-keys="⌘↩"></kbd></button></footer>
-      <aside id="letter-margin" aria-label="Companion" inert><button id="letter-margin-close" class="icon" type="button" aria-label="Close companion"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button><div id="letter-talk"></div></aside>
+      <aside id="letter-margin" aria-label="Companion" inert><button id="letter-margin-close" class="icon" type="button" aria-label="Close companion"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button><div id="letter-talk"></div><div id="book-talk" class="hidden"></div></aside>
+      <aside id="letter-card" class="hidden" aria-label="What you've said"></aside>
+      <div id="letters-found" class="hidden" role="status"></div>
 
       <nav id="letters-views" aria-label="Your pieces"><button type="button" value="loose">Loose<span id="views-loose"></span></button><button type="button" value="order">In order<span id="views-order"></span></button><button type="button" value="read">Read</button></nav>
       <button id="letters-about-open" type="button">About this book</button>
@@ -517,7 +521,9 @@
       <div id="model-found"></div>
       <div class="set-buttons">
         <button id="model-look" class="button" type="button">Look for local models</button>
+        <button id="model-lighter" class="button hidden" type="button">Use a lighter one</button>
         <button id="model-off" class="button hidden" type="button">Turn companion off</button>
+        <button id="model-details" class="button" type="button">Copy details for help</button>
       </div>
       <div id="model-with-app" class="set-row hidden"><span>Start and stop the model with Afterimage</span><div class="choice" data-setting="llm_with_app"><button type="button" value="true">Yes</button><button type="button" value="false">No</button></div></div>
       <div class="set-row"><span>Look things up when it isn't sure</span><div class="choice" data-setting="lookups"><button type="button" value="ask">Ask me first</button><button type="button" value="off">Never</button></div></div>
@@ -557,7 +563,7 @@
     <header><h2>Bring in what you've written</h2><button id="gather-close" class="icon" type="button" aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></header>
     <div id="gather-main"><div id="gather-sources"></div><div id="gather-body"></div></div>
     <footer id="gather-foot" class="hidden">
-      <label><input id="gather-split" type="checkbox" checked /> Make a star of each part between lines (---) or headings</label>
+      <label><input id="gather-split" type="checkbox" checked /> Keep each part between lines (---) or headings as its own note</label>
       <button id="gather-bring" class="button primary" type="button">Bring in</button>
     </footer>
   </dialog>

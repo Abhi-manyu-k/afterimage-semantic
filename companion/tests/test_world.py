@@ -21,7 +21,7 @@ from companion.db import CompanionDB
 from companion.io_formats import export_lossless_json, import_lossless_json
 from companion.llm import READS, LocalLLMClient
 from companion.tests.test_daily import Client, FakeModel
-from companion.world import KINDS, QUESTIONS, STORY, World, find_names
+from companion.world import KINDS, QUESTIONS, STORY, World, find_names, find_places
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -100,7 +100,94 @@ class WorldTest(Base):
         self.assertIn("scene", kinds)
         self.assertIn("loose", kinds)
         self.assertEqual(w.state()["story"]["answered"], len(QUESTIONS[STORY]))
-        self.assertEqual(w.next_step(focus=oona)["kind"], "rest")
+        # Asked to go on about one person, it does, until there really is nothing left.
+        for _ in range(40):
+            step = w.next_step(focus=oona)
+            if step["kind"] == "rest":
+                break
+            w.answer(oona, step["question_key"], step["question"], step["key"])
+        self.assertEqual(step["kind"], "rest")
+
+    def test_questions_start_from_the_writers_own_lines_and_do_not_repeat(self) -> None:
+        w = self.world("Oona had stopped counting the bells years ago.", "Pell left the lamp on for somebody else.")
+        for name in ("Oona", "Pell", "Idris"):
+            w.add_figure("person", name)
+        asked, skip = [], []
+        for _ in range(14):
+            step = w.next_step(skip=skip)
+            skip.append(step["key"])
+            if step["kind"] == "question" and step["owner"] != STORY:
+                asked.append(step)
+        quoted = {s["quote"] for s in asked if s.get("quote")}
+        self.assertEqual(quoted, {"Oona had stopped counting the bells years ago.", "Pell left the lamp on for somebody else."})
+        plain = [s["question_key"] for s in asked if not s.get("quote")]
+        self.assertGreater(len(plain), 4)
+        self.assertEqual(len(plain), len(set(plain)), "the same question was asked about two people")
+        self.assertGreater(len({s["owner"] for s in asked[:5]}), 1)
+
+    def pairs(self, w: World) -> dict[tuple[str, str], list[str]]:
+        name = {f["figure_id"]: f["name"] for f in w.figures()}
+        return {(name[t["a"]], name[t["b"]]): [e["line"] for e in t["lines"]] for t in w.threads()}
+
+    def test_two_names_are_joined_only_by_a_line_of_the_writers_own(self) -> None:
+        w = self.world(
+            "Oona gave Pell the lamp. He said nothing.",
+            "Pell shut the door.\n\nMuch later, somewhere else, it rained in Corran.",
+            "Oona came late. The bell had already gone.",
+        )
+        for kind, name in (("person", "Oona"), ("person", "Pell"), ("thing", "lamp"), ("thing", "bell"), ("place", "Corran"), ("law", "Nobody lends the lamp")):
+            w.add_figure(kind, name)
+        self.assertEqual(self.pairs(w), {
+            ("Oona", "Pell"): ["Oona gave Pell the lamp."],
+            ("Oona", "lamp"): ["Oona gave Pell the lamp."],
+            ("Pell", "lamp"): ["Oona gave Pell the lamp."],
+            ("Oona", "bell"): ["Oona came late. The bell had already gone."],  # one after the other
+            ("lamp", "Nobody lends the lamp"): ["Nobody lends the lamp"],
+        })  # Pell and Corran are on one page, but nothing on it puts them together
+        everything = " ".join(" ".join(s["body"].split()) for s in w.scraps()) + " Nobody lends the lamp"
+        for lines in self.pairs(w).values():
+            for line in lines:
+                self.assertIn(line, everything)
+
+    def test_letters_and_answers_join_people_too(self) -> None:
+        w = self.world()
+        oona = w.add_figure("person", "Oona")
+        w.add_figure("person", "Pell"), w.add_figure("place", "Corran")
+        clock = w.add_figure("thing", "tide clock")
+        chapter = w.db.create_chapter("One")["chapter_id"]
+        w.db.create_piece({"chapter_id": chapter, "form": "letter", "displayed_sender": "Oona", "addressee": "Pell", "city": "Corran",
+                           "body": "Pell,\n\nIt has rained since you left. I walk past the tide clock every day.\n\nOona"})
+        self.assertEqual(self.pairs(w), {
+            ("Oona", "tide clock"): ["I walk past the tide clock every day."],
+            ("Oona", "Pell"): ["It has rained since you left."], ("Oona", "Corran"): ["It has rained since you left."],
+        })
+        self.assertEqual({e["label"] for t in w.threads() for e in t["lines"]}, {"Letter from Oona to Pell · Corran"})
+        # The guide asks about what the lines put together, and the answer belongs to both.
+        asked = {}
+        for _ in range(30):
+            step = w.next_step(focus=oona, skip=list(asked))
+            asked[step["key"]] = step
+        step = asked[f"{oona}:pair-{clock}"]
+        self.assertEqual(step["quote"], "I walk past the tide clock every day.")
+        self.assertIn("the tide clock", step["question"])
+        made = w.answer(oona, step["question_key"], step["question"], "She was the last to wind it.")
+        self.assertEqual(self.pairs(w)[("Oona", "tide clock")][0], "She was the last to wind it.")
+        self.assertIn(made, [s["id"] for s in w.dossier(clock)["stars"]])
+        self.assertNotIn(step["key"], [w.next_step(focus=oona)["key"]])
+        self.assertIn("Oona and tide clock, in their own words: “She was the last to wind it.”", w.as_text(STORY))
+
+    def test_people_who_have_not_met_on_a_page_are_pointed_out(self) -> None:
+        w = self.world("Oona counted the bells.", "Oona slept.", "Pell shut the door.")
+        oona, pell = w.add_figure("person", "Oona"), w.add_figure("person", "Pell")
+        self.assertEqual(w.state()["apart"], [[oona, pell]])
+        w.add_stars([{"body": "Oona and Pell shared the last chair."}])
+        self.assertEqual(w.state()["apart"], [])
+
+    def test_a_place_is_noticed_the_first_time_it_is_used_as_one(self) -> None:
+        self.assertEqual(find_places(["The ferry to Corran was late. In March it rained in Pell Harbour. She stood in Idris’s kitchen and spoke in English."]),
+                         {"Corran": 1, "Pell Harbour": 1})
+        w = self.world("We took the ferry to Corran.")
+        self.assertEqual([(c["name"], c["kind"]) for c in w.state()["names"]], [("Corran", "place")])
 
     def test_every_question_can_be_asked(self) -> None:
         w = self.world()

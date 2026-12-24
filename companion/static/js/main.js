@@ -27,6 +27,11 @@ async function goTo(name, id) {
   if (room() === "book") { await saveBook(); setCompanionVisible(false); setFocusMode(false); }
   if (room() === "world" && name !== "world") await leaveWorld();
   if (room() === "letters") await leaveLetters();
+  if (room() !== name) { // a room fades in when you walk into it, and never again while you are there
+    document.body.classList.add("entering");
+    clearTimeout(goTo.entered);
+    goTo.entered = setTimeout(() => document.body.classList.remove("entering"), 2600);
+  }
   document.body.dataset.room = name;
   document.body.classList.remove("writing", "closing");
   document.querySelectorAll("#rooms a").forEach((a) => (a.dataset.room === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
@@ -45,7 +50,7 @@ const companion = () => (room() === "book" ? toggleCompanion() : room() === "wor
 
 const commands = [
   { label: "Today", keys: "⌘1", also: "write page", run: () => go("today", todayDate()) },
-  { label: "World", keys: "⌘2", also: "characters people places sky stars constellations worldbuilding ideas", run: () => go("world") },
+  { label: "World", keys: "⌘2", also: "characters people places connections worldbuilding ideas", run: () => go("world") },
   { label: "Pieces", keys: "⌘3", also: "letters write emails postcards playlists notes loose order arrange", run: () => go("letters") },
   { label: "Book", keys: "⌘4", also: "manuscript chapters novel", run: () => go("book") },
   { label: "Mornings", keys: "⌘5", also: "calendar year past pages", run: () => go("mornings") },
@@ -54,10 +59,10 @@ const commands = [
   { label: "Put your pieces in order", also: "arrange sort thread", run: () => go("letters", "order") },
   { label: "Read your pieces through", also: "book reader preview", run: () => go("letters", "read") },
   { label: "Bring in notes", also: "import obsidian apple notes files paste excerpts", run: () => (room() === "world" ? openGather() : go("world", "gather")) },
-  { label: "Your story so far", also: "plot moon theme what is it about", run: () => go("world", "story") },
+  { label: "Your story so far", also: "plot theme what is it about", run: () => go("world", "story") },
   { label: "Finish the page", keys: "⌘↩", also: "close done", when: () => room() === "today" && $("page-text").value.trim(), run: closePage },
   { label: "Earlier versions of this page", also: "restore history undo recover", when: () => room() === "today", run: showVersions },
-  { label: "Settings", keys: "⌘,", also: "model typeface light goal size", run: openSettings },
+  { label: "Settings", keys: "⌘,", also: "model typeface light goal size", run: () => openSettings() },
   { label: "Export all morning pages", also: "save download markdown", run: () => saveFile("pages") },
   { label: "Export your world", also: "save download markdown characters places", run: () => saveFile("world") },
 ];
@@ -95,12 +100,12 @@ for (const [id, title] of [["btn-companion", "Companion ⌘J"], ["btn-palette", 
 document.querySelectorAll("#rooms a").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); go(a.dataset.room, a.dataset.room === "today" ? todayDate() : undefined); }));
 $("btn-companion").onclick = companion;
 $("btn-palette").onclick = openPalette;
-$("btn-settings").onclick = openSettings;
+$("btn-settings").onclick = () => openSettings();
 dark.addEventListener("change", roomLight);
 
 initToday({ sky, openSettings, goTo: go });
 initMornings({ goTo: go });
-initWorld({ sky, openSettings, goTo: go });
+initWorld({ openSettings, goTo: go });
 initLetters({ sky, openSettings, goTo: go });
 initBook({ openSettings, goTo: go });
 initSettings();

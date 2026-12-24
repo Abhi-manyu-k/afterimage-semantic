@@ -84,6 +84,15 @@ def _find_chromium_app() -> str | None:
     return None
 
 
+def _wear_icon() -> None:
+    """While it runs, the Dock would otherwise show Python's picture instead of Afterimage's."""
+    import AppKit  # type: ignore[import-not-found]
+
+    picture = AppKit.NSImage.alloc().initWithContentsOfFile_(str(Path(__file__).with_name("Afterimage.icns")))
+    if picture is not None:
+        AppKit.NSApplication.sharedApplication().setApplicationIconImage_(picture)
+
+
 def _melt_title_bar(native: object) -> None:
     """Let the page run up behind the traffic lights, and remember where the window was left."""
     import AppKit  # type: ignore[import-not-found]
@@ -131,6 +140,10 @@ def _open_native_window(webview: Any, url: str) -> None:
             melted.set()
         except Exception as exc:  # The ordinary title bar works too.
             print(f"Keeping the standard title bar: {exc}", file=sys.stderr)
+        try:
+            _wear_icon()
+        except Exception as exc:
+            print(f"Keeping the standard Dock picture: {exc}", file=sys.stderr)
 
     def loaded() -> None:
         if melted.is_set():

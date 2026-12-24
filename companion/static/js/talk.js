@@ -8,13 +8,114 @@ const ASKS = [
   ["mirror", "What is this really about?"],
 ];
 
+/** What went wrong, in words that say what to do about it. */
 const TROUBLE = {
-  no_server: "The local model isn't running. Open LM Studio or Ollama, then ask again.",
-  no_model: "The model app is running, but no model is loaded in it yet.",
-  failed: "The model couldn't answer. It may still be loading; try again in a moment.",
-  interrupted: "The model stopped partway through.",
-  empty: "The model returned nothing. Try again, or choose another model in Settings.",
+  memory: "There isn't enough free memory for your companion right now. Close a big app or two (a browser is often the biggest), then try again.",
+  slow: "It read for a long time without getting to a word. That nearly always means the Mac is short of memory. Closing a big app or two helps.",
+  no_server: "The app your companion lives in isn't answering.",
+  no_model: "The model app is open, but your companion isn't in it any more. Choose one in Settings.",
+  failed: "Something went wrong inside the model app. Try again. If it keeps happening, copy the details and send them to whoever is helping you.",
+  interrupted: "It stopped partway through.",
+  empty: "Nothing came back this time. Try again, or put it another way.",
+  replaced: "This one was left, because you asked something else.",
 };
+
+/** How long it has been, said plainly. The words stay put; only the number changes. */
+export function waitingFor({ waiting, seconds = 0 }) {
+  if (waiting === "reading") return seconds < 45 ? `Reading… ${seconds} s` : `Still reading… ${seconds} s. It's slower when the Mac is short of memory.`;
+  return seconds < 25 ? `Waking up… ${seconds} s` : `Still waking up… ${seconds} s. The first time after a break is the slow one.`;
+}
+
+/** Follow an answer that arrives in steps, one line of JSON each. */
+export async function* steps(url, body, signal) {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}), signal });
+  if (!res.ok) {
+    const said = await res.json().catch(() => null);
+    throw new Error(typeof said?.detail === "string" ? said.detail : "");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let held = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      held += decoder.decode(value, { stream: !done });
+      const lines = held.split("\n");
+      held = lines.pop();
+      for (const line of lines) if (line.trim()) yield JSON.parse(line);
+      if (done) return;
+    }
+  } finally { reader.cancel().catch(() => {}); }
+}
+
+/** One question at a time, wherever it was asked: the model can only read one thing. */
+let speaking = null;
+function speak(who) {
+  if (speaking !== who) speaking?.stop();
+  speaking = who;
+  document.body.classList.toggle("asking", Boolean(who));
+}
+function silent(who) { if (speaking === who) speak(null); }
+
+/** Ask for one finished thing. `box` shows what is being waited for, and what went wrong. Resolves to the answer, or null. */
+export async function askFor(url, body, box, { again, settings } = {}) {
+  const run = new AbortController();
+  const me = { stop: () => run.abort() };
+  speak(me);
+  const said = document.createElement("span");
+  const stop = Object.assign(document.createElement("button"), { type: "button", textContent: "Stop", onclick: me.stop });
+  const line = document.createElement("p");
+  line.className = "waiting-line";
+  line.append(said, stop);
+  said.textContent = waitingFor({ waiting: "reading" });
+  box.replaceChildren(line);
+  let trouble = "failed";
+  try {
+    for await (const step of steps(url, body, run.signal)) {
+      if (step.waiting) said.textContent = waitingFor(step);
+      if (step.error) trouble = step.error;
+      if (step.done) { box.replaceChildren(); silent(me); return step; }
+    }
+  } catch (err) { trouble = run.signal.aborted ? "" : inWords(err); }
+  silent(me);
+  if (!line.isConnected) return null;
+  box.replaceChildren(...(trouble ? [troubled(trouble, () => again?.(), settings)] : []));
+  return null;
+}
+
+const inWords = (err) => (err instanceof TypeError ? "failed" : err.message || "failed");
+
+let details = "";
+/** A failure, with what can be done about it. `again` tries the same thing once more. */
+function troubled(kind, again, settings) {
+  const p = document.createElement("div");
+  p.className = "said trouble";
+  p.append(Object.assign(document.createElement("p"), { textContent: TROUBLE[kind] || kind || TROUBLE.failed }));
+  const row = document.createElement("div");
+  const add = (label, run) => row.append(Object.assign(document.createElement("button"), { type: "button", textContent: label, onclick: run }));
+  if (settings) {
+    if (kind !== "no_model") add("Try again", () => { p.remove(); again(); });
+    if (["memory", "slow"].includes(kind) && known.small && known.lighter && known.model !== known.lighter.model) add("Use a lighter one", () => settings({ lighter: true }));
+    if (["no_model", "no_server"].includes(kind)) add("Open Settings", () => settings());
+    if (["memory", "slow", "failed", "no_server"].includes(kind)) {
+      // Fetched now, so that the click itself can copy it.
+      api("/api/companion/details").then((got) => (details = got.text)).catch(() => {});
+      add("Copy the details", () => copy(details || `Afterimage: ${kind}`));
+    }
+  }
+  if (row.children.length) p.append(row);
+  return p;
+}
+
+export function copy(text) {
+  const box = Object.assign(document.createElement("textarea"), { value: text });
+  box.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+  document.body.append(box);
+  box.select();
+  const done = document.execCommand("copy");
+  box.remove();
+  showToast(done ? "Copied. None of your writing is in it." : "It couldn't be copied.");
+}
 
 export class Talk {
   /** `where()` gives the conversation's address; `before()` makes sure the page is saved first. */
@@ -28,11 +129,11 @@ export class Talk {
         <p>It asks questions and quotes your own words back to you. It never writes for you, and your pages never leave this computer.</p>
         <button type="button" class="button primary">Find my local model</button>
       </div>
-      <p class="talk-waking hidden" role="status"></p>
+      <div class="talk-state hidden" role="status"></div>
       <div class="talk-ask">
         <div class="talk-chips">${asks.map(([key, label]) => `<button type="button" data-ask="${key}">${label}</button>`).join("")}<button type="button" data-look>Look something up</button></div>
         <form><textarea rows="1" placeholder="${hint}" aria-label="Message to your companion" dir="auto"></textarea>
-          <button type="submit" class="talk-send" aria-label="Send"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.8 7.2 8 3l4.2 4.2"/></svg></button>
+          <button type="submit" class="talk-send" aria-label="Send"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path class="send" d="M8 13V3M3.8 7.2 8 3l4.2 4.2"/><rect class="stop" x="4" y="4" width="8" height="8" rx="1.6" fill="currentColor" stroke="none"/></svg></button>
         </form>
         <button type="button" class="talk-forget">Clear this conversation</button>
       </div>`;
@@ -42,7 +143,9 @@ export class Talk {
     q(".talk-connect button").onclick = () => settings();
     root.querySelectorAll("[data-ask]").forEach((b) => (b.onclick = () => this.ask({ ask: b.dataset.ask, shown: b.textContent })));
     q("[data-look]").onclick = () => this.offerLookup("");
-    q(".talk-ask form").onsubmit = (e) => { e.preventDefault(); this.submit(); };
+    this.send = q(".talk-send");
+    this.state = q(".talk-state");
+    q(".talk-ask form").onsubmit = (e) => { e.preventDefault(); if (this.running && !this.input.value.trim()) this.stop(); else this.submit(); };
     this.input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.submit(); } };
     this.input.oninput = () => this.grow();
     q(".talk-forget").onclick = () => attempt(async () => {
@@ -58,10 +161,25 @@ export class Talk {
     this.root.querySelector(".talk-ask").classList.toggle("hidden", !on);
   }
 
-  setWaking(text) {
-    const el = this.root.querySelector(".talk-waking");
-    el.textContent = text;
-    el.classList.toggle("hidden", !text);
+  /** What the companion is doing, when it isn't already saying so under a question. */
+  setState(model) {
+    const { state, seconds, why } = model.waking || {};
+    const waking = model.enabled && ["starting", "loading"].includes(state) && !this.running;
+    const failed = model.enabled && state === "failed" && !this.running && !this.log.querySelector(".trouble:last-child");
+    this.state.classList.toggle("hidden", !waking && !failed);
+    if (waking) {
+      const text = `${waitingFor({ waiting: state, seconds })}${seconds < 25 ? ". You can ask now, and it will answer as soon as it's up." : ""}`;
+      if (this.state.dataset.kind !== "waking") { this.state.dataset.kind = "waking"; this.state.replaceChildren(document.createElement("p")); }
+      if (this.state.firstChild.textContent !== text) this.state.firstChild.textContent = text;
+    } else if (failed) {
+      if (this.state.dataset.kind !== `failed ${why}`) { this.state.dataset.kind = `failed ${why}`; this.state.replaceChildren(troubled(why, () => wakeModel(), this.settings)); }
+    } else { this.state.dataset.kind = ""; this.state.replaceChildren(); }
+  }
+
+  busy(on) {
+    this.root.classList.toggle("busy", on);
+    this.send.setAttribute("aria-label", on ? "Stop" : "Send");
+    this.setState(known);
   }
 
   grow() {
@@ -71,6 +189,7 @@ export class Talk {
 
   show(messages) {
     this.stop();
+    this.shown = messages.length;
     this.log.innerHTML = messages.map((m) => `<p class="said ${m.role === "user" ? "you" : "it"}" dir="auto">${esc(m.content)}</p>`).join("");
     this.root.classList.toggle("empty", !messages.length);
     this.log.scrollTop = this.log.scrollHeight;
@@ -136,75 +255,89 @@ export class Talk {
     this.running = null;
   }
 
-  async ask({ ask, text = "", shown = "" }) {
+  /** Follow the answer down, unless the writer has scrolled up to read something. */
+  follow() { if (this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 90) this.log.scrollTop = this.log.scrollHeight; }
+
+  async ask({ ask, text = "", shown = "" }, again = false) {
     this.stop();
+    speak(this);
     const run = (this.running = new AbortController());
-    this.add("you", shown || text);
+    if (!again) this.add("you", shown || text);
     const reply = this.add("it waiting");
-    let answer = "";
-    let trouble = "";
-    let wanted = "";
+    reply.setAttribute("aria-live", "off");
+    reply.textContent = waitingFor({ waiting: ["starting", "loading"].includes(known.waking?.state) ? known.waking.state : "reading", seconds: known.waking?.seconds || 0 });
+    this.log.scrollTop = this.log.scrollHeight;
+    this.busy(true);
+    let answer = "", trouble = "", wanted = "", drawn = 0;
+    const draw = () => { drawn = performance.now(); reply.textContent = answer; this.follow(); };
     try {
       await this.before();
-      const res = await fetch(this.where(), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ask, text, shown }),
-        signal: run.signal,
-      });
-      if (!res.ok) throw new Error("failed");
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let pending = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        pending += decoder.decode(value, { stream: !done });
-        const lines = pending.split("\n");
-        pending = lines.pop();
-        for (const line of lines) {
-          const event = JSON.parse(line);
-          if (event.error) trouble = event.error;
-          if (event.lookup) wanted = event.lookup;
-          if (event.text) {
-            answer += event.text;
-            reply.classList.remove("waiting");
-            reply.textContent = answer;
-            this.log.scrollTop = this.log.scrollHeight;
-          }
+      for await (const step of steps(this.where(), { ask, text, shown }, run.signal)) {
+        if (step.error) trouble = step.error;
+        if (step.lookup) wanted = step.lookup;
+        if (step.waiting && !answer) reply.textContent = waitingFor(step);
+        if (step.text) {
+          if (!answer) { reply.classList.remove("waiting"); reply.removeAttribute("aria-live"); }
+          answer += step.text;
+          if (performance.now() - drawn > 90) draw();
         }
-        if (done) break;
       }
     } catch (err) {
-      if (run.signal.aborted) return;
-      trouble ||= answer ? "interrupted" : "failed";
+      if (!run.signal.aborted) trouble ||= answer ? "interrupted" : inWords(err);
     }
-    if (this.running === run) this.running = null;
-    if (!answer) reply.remove();
+    if (answer) draw(); else reply.remove();
+    const left = run.signal.aborted;
+    if (this.running === run || left) { if (this.running === run) this.running = null; if (!this.running) { this.busy(false); silent(this); } }
+    if (left) { this.root.classList.toggle("empty", !this.log.children.length); return; }
     if (trouble === "not_connected") this.setConnected(false);
-    else if (trouble && !wanted) this.add("trouble", TROUBLE[trouble] || TROUBLE.failed);
+    else if (trouble && !wanted) {
+      this.log.append(troubled(trouble, () => this.ask({ ask, text, shown }, true), this.settings));
+      this.log.scrollTop = this.log.scrollHeight;
+    } else if (answer) this.answered?.(ask, answer, reply);
     if (wanted) this.offerLookup(wanted);
+    refreshModel().catch(() => {});
   }
 }
 
 /** Keep every open conversation in step with the one model connection. */
 export const talks = [];
-let watching;
+let known = {};
+let watching = 0;
+let woke = 0;
 
-/** The model wakes with the app. Until it is ready, say so quietly wherever it would speak. */
+const isWaking = () => known.enabled && ["starting", "loading"].includes(known.waking?.state);
+
 function setModel(model) {
-  const waking = model.enabled && ["starting", "loading"].includes(model.waking?.state);
-  const text = !waking ? "" : model.waking.state === "starting" ? `Waking ${model.waking.name}…` : "Your companion is waking up. The first time each day takes a moment.";
-  talks.forEach((t) => { t.setConnected(model.enabled); t.setWaking(text); });
-  document.body.dataset.model = !model.enabled ? "off" : waking ? "waking" : model.ready ? "ready" : "away";
-  clearTimeout(watching);
-  if (waking) watching = setTimeout(() => refreshModel().catch(() => {}), 1500);
+  known = model;
+  if (isWaking()) woke = Date.now() - (model.waking.seconds || 0) * 1000;
+  talks.forEach((t) => { t.setConnected(model.enabled); t.setState(model); });
+  const state = !model.enabled ? "off" : isWaking() ? "waking" : model.waking?.state === "failed" ? "failed" : model.ready ? "ready" : "away";
+  if (document.body.dataset.model !== state) document.body.dataset.model = state;
+  if (isWaking() && !watching) watching = setTimeout(watch, 1000);
   return model;
 }
 
-export async function refreshModel() {
-  const { model } = await api("/api/settings");
-  return setModel(model);
+/** While it wakes, the seconds are counted here and the truth is fetched every third one. A missed check is only a missed
+ *  check: this never stops until it hears how things ended. */
+let beat = 0;
+async function watch() {
+  watching = 0;
+  if (!isWaking()) return;
+  if (++beat % 3) known.waking.seconds = Math.round((Date.now() - woke) / 1000);
+  else await refreshModel().catch(() => {});
+  talks.forEach((t) => t.setState(known));
+  if (isWaking() && !watching) watching = setTimeout(watch, 1000);
 }
+
+async function tellModel(path, opts = {}) {
+  const run = new AbortController();
+  const late = setTimeout(() => run.abort(), 8000);
+  try { return setModel((await api(path, { ...opts, signal: run.signal })).model); } finally { clearTimeout(late); }
+}
+export const refreshModel = () => tellModel("/api/companion");
+
+/** Somebody has opened the companion: bring the model in now, while they think of what to say. */
+export const wakeModel = () => tellModel("/api/companion/wake", { method: "POST" }).catch(() => {});
 
 export async function connectModel(values) {
   const { model } = await send("POST", "/api/companion/connect", values);

@@ -3,7 +3,7 @@
 //
 // By default an old city stands on the horizon. Other people may prefer the hills and sea that are under it.
 //
-// Looking up (`tilt` 1) turns the same sky into the night over World, with its Milky Way and moon.
+// Looking up (`tilt` 1) turns the same sky into the plain night behind World.
 //
 // `light` runs 0 (before dawn) → 1 (first glow, still dark enough for pale text) → 2 (day).
 
@@ -25,8 +25,7 @@ const VERTEX = "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0);
 
 const FRAGMENT = `
 precision highp float;
-uniform vec2 uSize; uniform vec2 uOrigin; uniform float uSeed, uLight, uTime, uLand, uClouds, uSunX, uDetail, uTilt, uMoon, uZoom, uCity;
-uniform vec2 uPan, uMoonAt;
+uniform vec2 uSize; uniform vec2 uOrigin; uniform float uSeed, uLight, uTime, uLand, uClouds, uSunX, uDetail, uTilt, uCity;
 uniform sampler2D uTown;
 uniform vec3 uDawn0, uDawn1, uDawn2, uDawn3, uDay0, uDay1, uDay2, uLandColor;
 
@@ -65,7 +64,7 @@ vec3 sky(vec2 uv, float aspect, float horizon, vec2 sun, out float glow) {
   return mix(c, full, day);
 }
 
-// The Milky Way: a slanted river of light with dark lanes in it.
+// The Milky Way, faint enough to read over.
 vec3 river(vec2 p, out float dense) {
   vec2 along = vec2(0.896, 0.444);
   vec2 q = vec2(dot(p, along), dot(p, vec2(-along.y, along.x)) - 0.02);
@@ -92,27 +91,11 @@ vec3 grains(vec2 p, float size, float amount, float salt) {
   return mix(vec3(0.70, 0.80, 1.0), vec3(1.0, 0.86, 0.70), hash(cell + salt + 3.0)) * d * twinkle * (0.12 + b);
 }
 
-vec3 moon(vec2 d, vec3 behind) {
-  float radius = 0.052;
-  float r = length(d) / radius;
-  float full = uMoon;
-  behind += vec3(0.55, 0.66, 0.95) * (exp(-r * 0.62) * 0.16 + exp(-r * 0.22) * 0.030) * full * step(1.0, r);
-  if (r > 1.03) return behind;
-  vec3 n = vec3(d / radius, sqrt(max(0.0, 1.0 - r * r)));
-  float a = full * 3.14159;
-  float lit = smoothstep(-0.10, 0.22, dot(n, vec3(sin(a), 0.0, -cos(a))));
-  float seas = smoothstep(0.42, 0.66, fbm(n.xy * 1.9 + 4.6));
-  float pits = fbm(n.xy * 8.0 + 11.0);
-  vec3 ground = vec3(0.95, 0.92, 0.84) * (0.70 - seas * 0.30 + (pits - 0.5) * 0.22);
-  vec3 dark = vec3(0.020, 0.028, 0.050) * (1.15 - seas * 0.5) + vec3(0.05, 0.075, 0.13) * pow(r, 7.0) * 0.8;
-  return mix(behind, mix(dark, ground, lit), smoothstep(1.015, 0.985, r));
-}
-
 void main() {
   vec2 uv = (gl_FragCoord.xy - uOrigin) / uSize;
   float aspect = uSize.x / uSize.y;
   float x = uv.x * aspect;
-  float horizon = mix(0.17, 0.015, uTilt);
+  float horizon = mix(0.17, -0.12, uTilt);
   float dawn = smoothstep(0.0, 1.0, uLight), day = smoothstep(1.0, 2.0, uLight);
   vec2 sun = vec2(uSunX, horizon + mix(-0.10, 0.012, dawn) + day * 0.135);
   float glow;
@@ -138,14 +121,12 @@ void main() {
   c = mix(c, lit, cloud * mix(0.05 + 0.55 * dawn * exp(-h * 2.4), 0.62, day));
 
   if (uTilt > 0.001) {
-    vec2 p = (uv - 0.5) * vec2(aspect, 1.0) / uZoom + uPan;
+    vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
     float dense;
-    vec3 deep = mix(vec3(0.0100, 0.0135, 0.0360), vec3(0.0036, 0.0050, 0.0165), pow(h, 0.6)) + river(p, dense);
-    deep += grains(p, 95.0, 0.055 + dense * 0.10, 0.0) * 0.42 + grains(p + 3.0, 190.0, 0.05 + dense * 0.26, 60.0) * 0.20;
-    deep += grains(p + 7.0, 58.0, 0.022, 120.0) * 0.6;
+    vec3 deep = mix(vec3(0.0100, 0.0135, 0.0360), vec3(0.0036, 0.0050, 0.0165), pow(h, 0.6)) + river(p, dense) * 0.22;
+    deep += grains(p, 95.0, 0.040, 0.0) * 0.20 + grains(p + 3.0, 190.0, 0.05, 60.0) * 0.12;
     deep *= smoothstep(-0.02, 0.22, h) * 0.75 + 0.25;
     c = mix(c, deep, uTilt);
-    c = mix(c, moon((uv - uMoonAt) * vec2(aspect, 1.0) / uZoom, c), uTilt);
   }
 
   // The sun itself.
@@ -220,7 +201,7 @@ void main() {
 const linear = (hex) => [1, 3, 5].map((i) => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2));
 
 // Small seeded generator: same date, same numbers, on any machine.
-export function seeded(text) {
+function seeded(text) {
   let h = 2166136261;
   for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
   return () => {
@@ -250,7 +231,7 @@ let place = "city";
 export function setPlace(name) { place = name === "hills" ? "hills" : "city"; }
 
 /** Where the camera looks when it isn't looking up. */
-const LEVEL = { tilt: 0, moon: 0, zoom: 1, x: 0, y: 0, moonX: 0.15, moonY: 0.74 };
+const LEVEL = { tilt: 0 };
 
 let drawn;
 export class SkyPainter {
@@ -304,10 +285,8 @@ export class SkyPainter {
     gl.viewport(x, y, w, h);
     gl.uniform2f(this.at("uSize"), w, h);
     gl.uniform2f(this.at("uOrigin"), x, y);
-    const numbers = { uSeed: sky.seed, uLight: light, uTime: time, uLand: sky.land, uClouds: sky.clouds, uSunX: sky.sunX, uDetail: detail, uTilt: up.tilt, uMoon: up.moon, uZoom: up.zoom, uCity: city ? 1 : 0 };
+    const numbers = { uSeed: sky.seed, uLight: light, uTime: time, uLand: sky.land, uClouds: sky.clouds, uSunX: sky.sunX, uDetail: detail, uTilt: up.tilt, uCity: city ? 1 : 0 };
     for (const [name, value] of Object.entries(numbers)) gl.uniform1f(this.at(name), value);
-    gl.uniform2f(this.at("uPan"), up.x, up.y);
-    gl.uniform2f(this.at("uMoonAt"), up.moonX, up.moonY);
     sky.palette.dawn.forEach((c, i) => gl.uniform3fv(this.at(`uDawn${i}`), linear(c)));
     sky.palette.day.forEach((c, i) => gl.uniform3fv(this.at(`uDay${i}`), linear(c)));
     gl.uniform3fv(this.at("uLandColor"), linear(sky.palette.land));
@@ -337,7 +316,11 @@ export function picture(canvas, words) {
   else { ctx.fillStyle = gradientFor(sky, light).match(/#\w{6}/)[0]; ctx.fillRect(0, 0, w, h); }
 }
 
-/** The living backdrop: eases toward its light, drifts slowly, and rests when nobody is looking. */
+const DRIFTS = 9000; // how long the clouds move after you arrive somewhere
+const VISIBLE = 0.009; // the smallest change of light anyone could see
+
+/** The living backdrop. It drifts for a moment when you arrive, then holds still. While the companion is reading it is
+ *  entirely still: a model and a moving sky would be fighting over the same small graphics chip. */
 export class LiveSky {
   constructor(canvas) {
     this.canvas = canvas;
@@ -350,20 +333,26 @@ export class LiveSky {
     this.still = matchMedia("(prefers-reduced-motion: reduce)");
     this.last = 0;
     this.time = 0;
+    this.until = 0;
     this.up = { ...LEVEL };
     this.tiltTo = 0;
-    this.moonTo = 0;
     addEventListener("resize", () => this.wake());
-    addEventListener("focus", () => this.wake());
     document.addEventListener("visibilitychange", () => this.wake());
     canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
     canvas.addEventListener("webglcontextrestored", () => { this.painter = new SkyPainter(canvas); this.wake(); });
   }
 
-  setDate(date) { this.sky = skyFor(date); this.wake(); }
+  setDate(date) { const next = skyFor(date); if (JSON.stringify(next) === JSON.stringify(this.sky)) return; this.sky = next; this.wake(); }
+
+  /** Let the clouds move for a while. */
+  drift() { this.until = performance.now() + DRIFTS; this.wake(); }
 
   setLight(value, { seconds = 0 } = {}) {
+    if (Math.abs(value - this.target) < 0.0001) return;
     this.target = value;
+    // Typing brightens the sky by less than an eye can follow. It is repainted when there is something to see.
+    if (Math.abs(value - this.light) < VISIBLE) return;
+    if (Math.abs(value - this.light) < 0.03) this.light = value;
     if (!seconds || this.still.matches) this.light = value;
     this.speed = seconds ? Math.max(0.02, Math.abs(value - this.light) / seconds) : 1;
     this.wake();
@@ -376,37 +365,24 @@ export class LiveSky {
     this.wake();
   }
 
-  /** The moon grows from new (0) to full (1). */
-  setMoon(value, { now = false } = {}) {
-    this.moonTo = value;
-    if (now || this.still.matches) this.up.moon = value;
-    this.wake();
-  }
-
-  /** World moves its own camera; the far sky follows a little less, which gives it depth. */
-  follow(x, y, zoom, moonX, moonY) {
-    Object.assign(this.up, { x: x * 0.4, y: y * 0.4, zoom: 1 + (zoom - 1) * 0.4, moonX, moonY });
-    this.wake();
-  }
-
-  show(on) { this.shown = on; this.canvas.hidden = !on; if (on) this.wake(); }
+  show(on) { this.shown = on; this.canvas.hidden = !on; if (on) this.drift(); }
 
   wake() { this.dirty = true; if (!this.frame) this.frame = requestAnimationFrame((t) => this.tick(t)); }
 
   tick(now) {
     this.frame = 0;
     if (!this.sky || !this.shown || document.hidden) return;
-    const looking = Math.abs(this.tiltTo - this.up.tilt) > 0.001 || Math.abs(this.moonTo - this.up.moon) > 0.001;
-    const moving = looking || Math.abs(this.target - this.light) > 0.0005;
-    const drifting = document.hasFocus() && !this.still.matches;
+    const looking = Math.abs(this.tiltTo - this.up.tilt) > 0.001;
+    const moving = looking || Math.abs(this.target - this.light) >= VISIBLE;
+    const left = this.until - now;
+    const drifting = left > 0 && document.hasFocus() && !this.still.matches && !document.body.classList.contains("asking");
     const gap = now - this.last;
     if (this.dirty || gap >= (looking ? 0 : moving ? 30 : 120)) {
       const step = Math.min(gap, 150) / 1000;
       this.up.tilt += (this.tiltTo - this.up.tilt) * (1 - Math.exp(-step * 2.0));
       if (Math.abs(this.tiltTo - this.up.tilt) <= 0.001) this.up.tilt = this.tiltTo;
-      this.up.moon += (this.moonTo - this.up.moon) * (1 - Math.exp(-step * 1.1));
       this.light += Math.sign(this.target - this.light) * Math.min(Math.abs(this.target - this.light), this.speed * step);
-      if (drifting) this.time += step;
+      if (drifting) this.time += step * Math.min(1, left / 3000); // slows to a stop, so nobody sees it end
       this.paint();
       this.last = now;
       this.dirty = false;

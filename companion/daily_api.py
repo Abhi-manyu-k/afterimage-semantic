@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -13,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import keeper, muse
+from . import __version__, keeper, muse
 from .io_formats import export_lossless_json, export_readable_markdown
 from .journal import parse_day
 from .letters import Letters
@@ -118,7 +119,9 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
     def model_state() -> dict[str, Any]:
         settings = ctx.db.get_settings()
         enabled = bool(settings["llm_enabled"])
-        status = ctx.llm.probe_status(timeout=0.8) if enabled else None
+        now = ctx.keeper.now
+        # While it loads there is nothing new to learn from asking it, and it has enough to do.
+        status = ctx.llm.probe_status(timeout=0.8) if enabled and not ctx.keeper.busy() else None
         return {
             "enabled": enabled,
             "ready": bool(status and status["available"]),
@@ -126,7 +129,9 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
             "endpoint": settings["llm_endpoint"],
             "model": (status or {}).get("selected_model") or settings["llm_model"],
             "models": chat_models((status or {}).get("models", [])),
-            "waking": ctx.keeper.now if ctx.keeper.now["state"] in ("starting", "loading", "failed") else None,
+            "waking": {**now, "seconds": round(time.time() - now["since"])} if now["state"] in ("starting", "loading", "failed") else None,
+            "small": ctx.small,
+            "lighter": keeper.LIGHTER,
         }
 
     @app.get("/api/today/{day}")
@@ -137,7 +142,7 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         step = world.next_step()
         if step["kind"] == "question":
             # One open question about the book waits among the writer's own lines.
-            lines.insert(min(2, len(lines)), {"kind": "world", "date": "", "line": step["question"], "label": f"Still open about {step['about']}", "owner": step["owner"]})
+            lines.insert(min(2, len(lines)), {"kind": "world", "date": "", "line": f"“{step['quote']}” {step['question']}" if step.get("quote") else step["question"], "label": f"Still open about {step['about']}", "owner": step["owner"]})
         letters = Letters(ctx.db, ctx.listener)
         spark = letters.next_spark()
         if spark:
@@ -182,14 +187,15 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
     @app.post("/api/days/{day}/opening")
     def day_opening(day: str, req: SkipRequest) -> dict[str, Any]:
         checked(day)
-        llm = ctx.active_llm()
+        # Only a companion that is already awake is asked, and only for a moment. A first line shouldn't have to be waited for.
+        llm = ctx.active_llm() if ctx.keeper.now["state"] == "ready" else None
         asked = muse.ask_opening(journal, llm, day) if llm else None
         return {"line": asked or muse.opening(journal, day, req.skip), "from_model": bool(asked)}
 
     @app.post("/api/days/{day}/line")
     def day_line(day: str, req: SkipRequest) -> dict[str, Any]:
         checked(day)
-        return {"line": muse.suggest_line(ctx.active_llm(), journal.get_day(day)["body"], req.skip)}
+        return {"line": muse.pick_line(journal.get_day(day)["body"], req.skip)}
 
     @app.post("/api/days/{day}/echo")
     def day_echo(day: str) -> dict[str, Any]:
@@ -287,8 +293,29 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
     @app.patch("/api/settings")
     def patch_settings(req: AppSettingsUpdate) -> dict[str, Any]:
         settings = journal.update_settings(req.model_dump(exclude_none=True))
-        ctx.llm.hold = bool(settings["llm_with_app"])
+        ctx.look_after_model()
         return {"settings": settings}
+
+    @app.get("/api/companion")
+    def companion() -> dict[str, Any]:
+        return {"model": model_state()}
+
+    @app.post("/api/companion/wake")
+    def wake() -> dict[str, Any]:
+        """Somebody is about to ask something: bring the model in now, while they think of what."""
+        if ctx.active_llm() is not None and not ctx.keeper.awake(ctx.llm.endpoint, ctx.llm.preferred_model):
+            ctx.wake_model(load=True)
+        return {"model": model_state()}
+
+    @app.get("/api/companion/details")
+    def details() -> dict[str, str]:
+        """What to send someone who is helping. None of the writer's words are in it."""
+        settings = ctx.db.get_settings()
+        status = ctx.llm.probe_status(timeout=3)
+        lines = [f"Afterimage {__version__}", *ctx.keeper.details()[:1], f"Model: {settings['llm_model']} at {settings['llm_endpoint']}, reading {ctx.llm.reads}",
+                 f"Answers now: {'yes' if status['server_reachable'] else 'no'}. Has: {', '.join(status['models']) or 'nothing'}", "", "Last questions (seconds to the first word, seconds in all):"]
+        lines += [f"{a['at']} {a['ended']} {a['first']} {a['took']} read {a.get('read', '?')} said {a.get('said', '?')} {a.get('detail', '')}".rstrip() for a in ctx.llm.asked] or ["none yet"]
+        return {"text": "\n".join([*lines, *ctx.keeper.details()[1:]])}
 
     @app.get("/api/companion/discover")
     def discover() -> dict[str, Any]:
@@ -306,9 +333,9 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         return {"waking": ctx.keeper.now}
 
     @app.post("/api/companion/fetch")
-    def fetch() -> StreamingResponse:
-        """Download the companion that suits this Mac. Ollama does the downloading and must be awake."""
-        model = keeper.suits_this_mac()["model"]
+    def fetch(lighter: bool = False) -> StreamingResponse:
+        """Download the companion that suits this Mac, or the lighter one. Ollama does the downloading and must be awake."""
+        model = keeper.LIGHTER["model"] if lighter else keeper.suits_this_mac()["model"]
         return StreamingResponse((json.dumps(step) + "\n" for step in keeper.fetch(model)), media_type="application/x-ndjson")
 
     @app.post("/api/listener/fetch")
@@ -342,7 +369,7 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
                 status_code=400, detail="Use an address on this Mac, such as http://127.0.0.1:1234/v1."
             ) from exc
         if req.enabled:
-            ctx.wake_model()
+            ctx.wake_model(load=True)
         else:
             ctx.keeper.rest()
         return {"model": model_state()}

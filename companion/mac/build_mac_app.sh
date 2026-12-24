@@ -33,7 +33,7 @@ cat > "$OUTPUT_APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key>
   <string>Afterimage</string>
   <key>CFBundleIconFile</key>
-  <string>AppIcon</string>
+  <string>Afterimage</string>
   <key>CFBundleIdentifier</key>
   <string>local.afterimage.companion</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -43,9 +43,9 @@ cat > "$OUTPUT_APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.8.1</string>
+  <string>0.9.1</string>
   <key>CFBundleVersion</key>
-  <string>0.8.1</string>
+  <string>0.9.1</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSAppleEventsUsageDescription</key>
@@ -56,26 +56,8 @@ cat > "$OUTPUT_APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-cp "$SCRIPT_DIR/app_icon.svg" "$OUTPUT_APP/Contents/Resources/app_icon.svg"
-
-# Optional macOS .icns icon generation when native macOS tools are present.
-if command -v qlmanage >/dev/null 2>&1 && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
-  TMP_ICON_DIR="$(mktemp -d)"
-  ICONSET="$TMP_ICON_DIR/AppIcon.iconset"
-  mkdir -p "$ICONSET"
-  if qlmanage -t -s 1024 -o "$TMP_ICON_DIR" "$SCRIPT_DIR/app_icon.svg" >/dev/null 2>&1; then
-    BASE_PNG="$TMP_ICON_DIR/app_icon.svg.png"
-    if [[ -f "$BASE_PNG" ]]; then
-      for sz in 16 32 128 256 512; do
-        sips -z "$sz" "$sz" "$BASE_PNG" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null 2>&1 || true
-        dbl=$((sz * 2))
-        sips -z "$dbl" "$dbl" "$BASE_PNG" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || true
-      done
-      iconutil -c icns "$ICONSET" -o "$OUTPUT_APP/Contents/Resources/AppIcon.icns" >/dev/null 2>&1 || true
-    fi
-  fi
-  rm -rf "$TMP_ICON_DIR"
-fi
+# Drawn from app_icon.svg and kept in the repository, so every Mac shows exactly the same picture.
+cp "$SCRIPT_DIR/Afterimage.icns" "$OUTPUT_APP/Contents/Resources/Afterimage.icns"
 
 cat > "$OUTPUT_APP/Contents/MacOS/Afterimage" <<LAUNCHER
 #!/usr/bin/env bash
@@ -96,4 +78,9 @@ exec "\$PY" -m companion.mac.launch_mac >> "\$LOG_FILE" 2>&1
 LAUNCHER
 
 chmod +x "$OUTPUT_APP/Contents/MacOS/Afterimage"
+
+# The Dock remembers an app's old picture until the app is announced again.
+touch "$OUTPUT_APP"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "$LSREGISTER" ]]; then "$LSREGISTER" -f "$OUTPUT_APP" >/dev/null 2>&1 || true; fi
 echo "Built macOS app bundle: $OUTPUT_APP"

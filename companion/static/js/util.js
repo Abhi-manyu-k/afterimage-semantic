@@ -48,6 +48,21 @@ export function unsaved(name, value) {
   if (before !== waiting.size > 0) window.pywebview?.api?.unsaved?.(!before);
 }
 
+/** Make a change that moves things sideways, and let them glide there. Only the finished picture slides, so nothing is laid
+    out or drawn again on the way. */
+export function slideOver(ids, change) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const middle = (el) => { const r = el.getBoundingClientRect(); return r.width ? r.left + r.width / 2 : null; };
+  const from = still ? [] : ids.map($).filter(Boolean).map((el) => [el, middle(el)]);
+  for (const [el] of from) for (const a of el.getAnimations()) if (a.id === "slide") a.cancel();
+  change();
+  for (const [el, was] of from) {
+    const now = middle(el);
+    if (was === null || now === null || Math.abs(was - now) < 1) continue;
+    el.animate([{ translate: `${was - now}px 0` }, { translate: "0px 0" }], { id: "slide", duration: 260, easing: "cubic-bezier(0.22, 0.7, 0.2, 1)" });
+  }
+}
+
 /** Run something the user asked for, and say so if it fails. */
 export async function attempt(work) {
   try { return await work(); } catch (err) { showToast(err.message); return undefined; }
