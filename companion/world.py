@@ -1,0 +1,491 @@
+"""The world of one book: scraps of writing (stars), who and where they are about (figures),
+and what the writer has worked out so far (answers, which are stars too).
+
+Everything lives in the book's own database. Nothing here writes prose; it only keeps, finds and asks."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from collections import Counter, defaultdict
+from typing import Any
+
+from .db import CompanionDB, utc_now
+from .multilingual import split_sentences_with_spans
+
+STORY = "story"
+KINDS = ("person", "place", "thing", "law")
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS world_stars (
+    star_id TEXT PRIMARY KEY,
+    body TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'written',
+    source_ref TEXT NOT NULL DEFAULT '',
+    hints_json TEXT NOT NULL DEFAULT '[]',
+    owner_id TEXT NOT NULL DEFAULT '',
+    question_key TEXT NOT NULL DEFAULT '',
+    question TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_world_stars_print ON world_stars(fingerprint);
+CREATE TABLE IF NOT EXISTS world_figures (
+    figure_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    aliases_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS world_links (
+    figure_id TEXT NOT NULL,
+    star_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    PRIMARY KEY (figure_id, star_id)
+);
+CREATE TABLE IF NOT EXISTS world_names (
+    name TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'found',
+    updated_at TEXT NOT NULL
+);
+"""
+TABLES = ("world_stars", "world_figures", "world_links", "world_names")
+
+# Each question carries one plain sentence about why it is worth asking.
+QUESTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
+    "person": (
+        ("first", "What do people notice first about {name}, and what do they miss?", "Readers meet a person the way you would at a party: one true detail, then a surprise."),
+        ("want", "What does {name} want badly enough to do something foolish?", "Wanting is what makes a person move. Once you know it, scenes begin to suggest themselves."),
+        ("voice", "Write one thing only {name} would say.", "One line in their own voice will teach you more than a page of description."),
+        ("hide", "What is {name} afraid somebody will find out?", "The distance between what a person shows and what they hide is where readers lean in."),
+        ("alone", "What does {name} do when nobody is there?", "People are most themselves unobserved."),
+        ("keep", "What does {name} keep that anyone else would throw away?", "An object can carry a history so you don't have to explain it."),
+        ("owe", "Who does {name} owe, and who owes {name}?", "Debts tie people together. They give a story its knots."),
+        ("line", "What would {name} never do? What would make them do it?", "Many stories are the road from the first answer to the second."),
+    ),
+    "place": (
+        ("hear", "Close your eyes in {name}. What do you hear before you see anything?", "Sound puts a reader inside a place faster than a view does."),
+        ("belong", "Who belongs in {name}, and who is only tolerated?", "A place comes alive when it treats people differently."),
+        ("past", "What happened in {name} that nobody mentions?", "Places remember. A silence can hold up a whole chapter."),
+        ("hour", "What is {name} like at its worst hour?", "You know a place when you know when to avoid it."),
+        ("usual", "What is ordinary in {name} that would shock a visitor?", "What nobody explains is what makes a world feel real."),
+        ("leave", "What does it cost to leave {name}?", "If leaving is easy, nothing there can trap anyone."),
+    ),
+    "thing": (
+        ("close", "Hold {name} up close. What do you see that nobody else has noticed?", "One exact detail makes an object real."),
+        ("before", "Who had {name} before, and how did it change hands?", "Objects travel. Their route is a story already."),
+        ("lose", "What happens if {name} is lost?", "If the answer is nothing, it's scenery. If it's something, it's plot."),
+        ("wrong", "Who has the wrong idea about {name}?", "Two people who see one object differently are already in a scene."),
+    ),
+    "law": (
+        ("who", "“{name}” Who does this protect, and who pays for it?", "Every rule of a world has a winner."),
+        ("break", "What happens to someone who breaks it?", "A rule matters once we have seen it broken."),
+        ("child", "How would a child here learn it?", "This gives you a scene instead of an explanation."),
+        ("edge", "Where does it stop being true?", "Stories like to live at the edge of a rule."),
+    ),
+    STORY: (
+        ("image", "What picture do you keep returning to?", "Most books start as one image that won't leave. You don't have to know why yet."),
+        ("whose", "Whose story is it? Who has the most to lose?", "It may not be the person you began with."),
+        ("want", "What do they want, and what do they tell everyone they want?", "The first pulls the story. The second is what they talk about."),
+        ("wall", "What stands in the way? Is some of it their own doing?", "The best obstacles are partly the person's own."),
+        ("still", "What happens if nobody does anything?", "This is the clock. It tells you why the story happens now."),
+        ("turn", "What happens that can't be undone?", "Somewhere near the middle, a door closes behind them."),
+        ("last", "When the last page closes, what should the reader still be holding?", "An ending is a feeling before it is an event."),
+    ),
+}
+
+_CAPITAL = re.compile(r"[^\W\d_a-z][\w’'-]*[^\W\d_](?:[ ](?:(?:of|the|de|la|van|von|al|bin)[ ])?[^\W\d_a-z][\w’'-]*[^\W\d_])*")
+_NOT_NAMES = frozenset(
+    """a an and as at but by for from he her here his how i if in is it its maybe me my no not now of oh on once one or our
+    perhaps she so some sometimes still that the their then there these they this those to today tomorrow we what when
+    where which while who why will with yes yesterday you your monday tuesday wednesday thursday friday saturday sunday
+    january february march april may june july august september october november december god lord mr mrs ms dr sir madam
+    only every everyone everybody everything each all most many few both either neither nobody none nothing no-one someone
+    somebody something somewhere anyone anybody anything whoever whatever whenever wherever after before because until till
+    since again even just never always soon later early inside outside above below behind beneath under over between through
+    during without within across along around against near next last first second third another other others such same much
+    more less very too also however although though unless instead meanwhile suddenly finally eventually outside upstairs
+    downstairs whose am are was were be been being do does did don't didn't doesn't isn't wasn't can can't could couldn't
+    would wouldn't should have has had hadn't hasn't let let's i'm i've i'd i'll it's that's there's he's she's they're we're
+    you're what's who's where's how's hello hi hey dear thanks thank please sorry good bad old new little big two three four
+    five six seven eight nine ten hundred thousand morning evening night noon midnight spring summer autumn winter
+    english hindi urdu french german spanish italian christmas easter diwali eid chapter part note notes draft idea ideas
+    scene scenes character characters story novel book title untitled todo okay ok tv ps nb am pm""".split()
+)
+_MARK = r"\w\u0900-\u097F\u0600-\u06FF"
+
+
+def fingerprint(text: str) -> str:
+    return hashlib.sha256(" ".join(text.split()).casefold().encode("utf-8")).hexdigest()[:32]
+
+
+def mentions(name: str) -> re.Pattern[str]:
+    """Match a name as a whole word. 'Will' must not match 'will', but 'the ferryman' may open a sentence."""
+    flags = 0 if any(ch.isupper() for ch in name) else re.IGNORECASE
+    return re.compile(rf"(?<![{_MARK}]){re.escape(name)}(?![{_MARK}])", flags)
+
+
+def find_names(texts: list[str], hints: list[list[str]] | None = None) -> list[tuple[str, int]]:
+    """Names that keep turning up, with the number of texts holding each. Works for scripts with capitals."""
+    seen_in: dict[str, set[int]] = defaultdict(set)
+    total: Counter[str] = Counter()
+    inside: Counter[str] = Counter()
+    everyday = Counter(word for text in texts for word in re.findall(r"\b[a-z][a-z'’-]+\b", text))
+    for i, text in enumerate(texts):
+        for sentence, _, _ in split_sentences_with_spans(text):
+            clean = sentence.lstrip(" \t\"'“‘(*_-–—>#")
+            for m in _CAPITAL.finditer(clean):
+                name = re.sub(r"[’']s$", "", m.group(0))
+                opening = m.start() == 0 or clean[: m.start()].rstrip().endswith(("“", '"', ":", "—"))
+                # "Only Mara remembers": the first word is there for the sentence, the second is a name.
+                while opening and " " in name and (name.split()[0].casefold().replace("’", "'") in _NOT_NAMES or everyday[name.split()[0].casefold()]):
+                    name, opening = name.split(" ", 1)[1], False
+                if name.casefold().replace("’", "'") in _NOT_NAMES or len(name) < 2 or name.isupper():
+                    continue
+                seen_in[name].add(i)
+                total[name] += 1
+                inside[name] += not opening
+    linked = {h for hs in (hints or []) for h in hs if h.strip()}
+    for i, hs in enumerate(hints or []):
+        for h in hs:
+            seen_in[h].add(i)
+    real = [
+        name for name in seen_in
+        if name in linked
+        or (inside[name] and total[name] >= 2 and everyday[name.casefold()] <= total[name])
+        or (total[name] >= 3 and len(seen_in[name]) >= 2 and not everyday[name.casefold()])
+    ]
+    # "Mara Venn" and "Mara" are one person: keep the form that turns up most, and count both.
+    real.sort(key=lambda n: (-len(seen_in[n]), -total[n], n))
+    kept: dict[str, set[int]] = {}
+    for name in real:
+        words = set(name.split())
+        same = next((other for other in kept if words & set(other.split())), None)
+        if same is None:
+            kept[name] = set(seen_in[name])
+    for name, where in seen_in.items():
+        for other in kept:
+            if name != other and set(other.split()) <= set(name.split()):
+                kept[other] |= where
+    return sorted(((n, len(where)) for n, where in kept.items()), key=lambda item: (-item[1], -total[item[0]], item[0]))
+
+
+class World:
+    def __init__(self, db: CompanionDB):
+        self.db = db
+        with db.read() as conn:
+            conn.executescript(SCHEMA_SQL)
+
+    # Reading ------------------------------------------------------------
+
+    def stars(self) -> list[dict[str, Any]]:
+        with self.db.read() as conn:
+            rows = conn.execute("SELECT * FROM world_stars WHERE deleted_at IS NULL ORDER BY created_at, rowid").fetchall()
+        return [{**dict(r), "hints": json.loads(r["hints_json"])} for r in rows]
+
+    def figures(self) -> list[dict[str, Any]]:
+        with self.db.read() as conn:
+            rows = conn.execute("SELECT * FROM world_figures WHERE deleted_at IS NULL ORDER BY created_at, rowid").fetchall()
+        return [{**dict(r), "aliases": json.loads(r["aliases_json"])} for r in rows]
+
+    def star(self, star_id: str) -> dict[str, Any]:
+        for star in self.stars():
+            if star["star_id"] == star_id:
+                return star
+        raise KeyError(star_id)
+
+    def figure(self, figure_id: str) -> dict[str, Any]:
+        if figure_id == STORY:
+            return {"figure_id": STORY, "kind": STORY, "name": "Your story", "aliases": []}
+        for figure in self.figures():
+            if figure["figure_id"] == figure_id:
+                return figure
+        raise KeyError(figure_id)
+
+    def linked(self, stars: list[dict[str, Any]], figures: list[dict[str, Any]]) -> dict[str, list[str]]:
+        """star_id → the figures it is about: its owner, anyone it names, and anyone the writer tied it to."""
+        with self.db.read() as conn:
+            chosen = {(r["star_id"], r["figure_id"]): r["state"] for r in conn.execute("SELECT * FROM world_links")}
+        patterns = [(f["figure_id"], [mentions(n) for n in (f["name"], *f["aliases"]) if n and f["kind"] != "law"]) for f in figures]
+        out = {}
+        for star in stars:
+            text = f"{star['title']}\n{star['body']}"
+            here = []
+            for figure_id, names in patterns:
+                state = chosen.get((star["star_id"], figure_id))
+                if star["owner_id"] == figure_id or state == "on" or (state != "off" and any(p.search(text) for p in names)):
+                    here.append(figure_id)
+            out[star["star_id"]] = here
+        return out
+
+    def candidates(self, stars: list[dict[str, Any]], figures: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Names not yet placed, each with a line that shows it in use."""
+        with self.db.read() as conn:
+            known = {r["name"]: dict(r) for r in conn.execute("SELECT * FROM world_names")}
+        taken = {n.casefold() for f in figures for n in (f["name"], *f["aliases"], *f["name"].split())}
+        dismissed = {n.casefold() for n, r in known.items() if r["status"] == "no"}
+        texts = [s["body"] for s in stars]
+        found = dict(find_names(texts, [s["hints"] for s in stars]))
+        for name, row in known.items():
+            if row["status"] == "found" and name not in found:
+                found[name] = sum(1 for t in texts if mentions(name).search(t))
+        out = []
+        for name, count in found.items():
+            if not count or name.casefold() in taken or name.casefold() in dismissed:
+                continue
+            out.append({"name": name, "count": count, "kind": known.get(name, {}).get("kind", ""), "line": self.line_with(name, texts)})
+        return sorted(out, key=lambda c: (-c["count"], c["name"]))[:40]
+
+    @staticmethod
+    def line_with(name: str, texts: list[str]) -> str:
+        pattern = mentions(name)
+        best = ""
+        for text in texts:
+            for sentence, _, _ in split_sentences_with_spans(text):
+                line = sentence.strip()
+                if pattern.search(line) and (not best or abs(len(line) - 80) < abs(len(best) - 80)):
+                    best = line
+        return best if len(best) <= 220 else best[:217].rstrip() + "…"
+
+    def state(self) -> dict[str, Any]:
+        stars, figures = self.stars(), self.figures()
+        links = self.linked(stars, figures)
+        answered = Counter(s["owner_id"] for s in stars if s["question_key"])
+        return {
+            "book": self.db.project_name,
+            "stars": [
+                {
+                    "id": s["star_id"], "title": s["title"], "source": s["source"], "owner": s["owner_id"],
+                    "words": len(s["body"].split()), "excerpt": " ".join(s["body"].split())[:180],
+                    "figures": links[s["star_id"]],
+                }
+                for s in stars
+            ],
+            "figures": [
+                {"id": f["figure_id"], "kind": f["kind"], "name": f["name"], "answered": answered[f["figure_id"]], "questions": len(QUESTIONS[f["kind"]])}
+                for f in figures
+            ],
+            "story": {"answered": len({s["question_key"] for s in stars if s["owner_id"] == STORY and s["question_key"]}), "questions": len(QUESTIONS[STORY])},
+            "names": self.candidates(stars, figures),
+        }
+
+    def dossier(self, figure_id: str) -> dict[str, Any]:
+        """All the writer has said about one figure, in their own words."""
+        figure = self.figure(figure_id)
+        stars, figures = self.stars(), self.figures()
+        links = self.linked(stars, figures)
+        names = {f["figure_id"]: f["name"] for f in figures}
+        answers = [s for s in stars if s["owner_id"] == figure_id and s["question_key"]]
+        found = [s for s in stars if figure_id in links[s["star_id"]] and s not in answers]
+        near = Counter(other for s in stars if figure_id in links[s["star_id"]] for other in links[s["star_id"]] if other != figure_id)
+        return {
+            "figure": {k: figure[k] for k in ("figure_id", "kind", "name", "aliases")},
+            "answers": [{"id": s["star_id"], "key": s["question_key"], "question": s["question"], "body": s["body"]} for s in answers],
+            "stars": [{"id": s["star_id"], "title": s["title"], "source": s["source"], "body": s["body"]} for s in found],
+            "near": [{"id": i, "name": names[i], "count": n} for i, n in near.most_common(8)],
+        }
+
+    def as_text(self, figure_id: str, limit: int = 3600) -> str:
+        """A figure's dossier as plain text for the local model."""
+        d = self.dossier(figure_id)
+        parts = [f"{d['figure']['kind'].upper()}: {d['figure']['name']}"]
+        parts += [f"Asked: {a['question']}\nThey wrote: {a['body']}" for a in d["answers"]]
+        parts += [f"From their notes: {s['body']}" for s in d["stars"]]
+        if figure_id == STORY:
+            parts += [f"In it: {f['name']} ({f['kind']})" for f in self.figures()]
+        out = ""
+        for part in parts:
+            room = limit - len(out)
+            if room < 80:
+                break
+            out += part[:room] + "\n\n"
+        return out.strip()
+
+    # Guiding ------------------------------------------------------------
+
+    def next_step(self, focus: str = "", skip: list[str] | None = None, has_scenes: bool = False) -> dict[str, Any]:
+        """The one thing most worth doing now. Steps the writer has waved away are passed over."""
+        stars, figures = self.stars(), self.figures()
+        waved = set(skip or [])
+        if not stars and not figures:
+            return {"kind": "gather", "key": "gather"}
+        done: dict[str, dict[str, str]] = defaultdict(dict)
+        for s in stars:
+            if s["question_key"]:
+                done[s["owner_id"]][s["question_key"]] = s["body"]
+        people = [f for f in figures if f["kind"] == "person"]
+        places = [f for f in figures if f["kind"] == "place"]
+        steps: list[tuple[float, dict[str, Any]]] = []
+
+        def ask(owner: str, kind: str, name: str, base: float, fall: float) -> None:
+            left = [q for q in QUESTIONS[kind] if q[0] not in done[owner]]
+            for i, (key, text, why) in enumerate(left):
+                steps.append((base - fall * len(done[owner]) - i * 0.4 - (i > 0) * 25, {
+                    "kind": "question", "key": f"{owner}:{key}", "owner": owner, "about": name, "owner_kind": kind,
+                    "question_key": key, "question": text.format(name=name), "why": why,
+                }))
+
+        if focus:
+            figure = self.figure(focus)
+            ask(focus, figure["kind"], figure["name"], 100, 0)
+        else:
+            for f in figures:
+                ask(f["figure_id"], f["kind"], f["name"], {"person": 72, "place": 66, "thing": 58, "law": 60}[f["kind"]], 9)
+            if people:
+                ask(STORY, STORY, "your story", 69, 8)
+            for i, c in enumerate(self.candidates(stars, figures)[:12]):
+                steps.append((95 - 7 * len(figures) - i + min(c["count"], 6), {"kind": "name", "key": f"name:{c['name']}", **{**c, "guess": c["kind"], "kind": "name"}}))
+            if not people:
+                steps.append((80, {"kind": "new", "key": "new:person", "new_kind": "person", "question": "Who can you already see?",
+                                   "why": "A name is enough. If there isn't one yet, “the ferryman” or “my aunt, sort of” will do."}))
+            elif not places:
+                steps.append((63, {"kind": "new", "key": "new:place", "new_kind": "place", "question": f"Where is {people[0]['name']}, when you picture them?",
+                                   "why": "A town, a kitchen, a stairwell. Small places hold a story better than large ones."}))
+            if people and places and not any(f["kind"] == "law" for f in figures):
+                steps.append((56, {"kind": "new", "key": "new:law", "new_kind": "law", "question": "What does everyone in this world know, and nobody say?",
+                                   "why": "Every world runs on something unspoken, whether it has dragons or a housing board."}))
+            links = self.linked(stars, figures)
+            if figures:
+                loose = sorted((s for s in stars if not links[s["star_id"]] and not s["owner_id"]), key=lambda s: -min(len(s["body"]), 600))
+                for i, s in enumerate(loose[:6]):
+                    steps.append((52 - i * 3, {"kind": "loose", "key": f"loose:{s['star_id']}", "star_id": s["star_id"], "title": s["title"], "body": s["body"][:420]}))
+            ready = [p for p in people if len(done[p["figure_id"]]) >= 2]
+            if ready:
+                lead = max(ready, key=lambda p: len(done[p["figure_id"]]))
+                want = done[lead["figure_id"]].get("want", "")
+                where = places[0]["name"] if places else ""
+                steps.append((44 if has_scenes else 76, {
+                    "kind": "scene", "key": f"scene:{lead['figure_id']}", "owner": lead["figure_id"], "about": lead["name"], "want": want[:240],
+                    "question": f"You know enough about {lead['name']} to write a scene." if not where else f"Put {lead['name']} in {where}, and let something go wrong.",
+                }))
+        steps = [s for s in steps if s[1]["key"] not in waved]
+        if not steps:
+            return {"kind": "rest", "key": "rest"}
+        return max(steps, key=lambda s: s[0])[1]
+
+    # Changing -----------------------------------------------------------
+
+    def add_stars(self, items: list[dict[str, Any]]) -> tuple[list[str], int]:
+        """Keep new scraps verbatim. Returns the new ids and how many were already here."""
+        made, already = [], 0
+        now = utc_now()
+        with self.db.transaction() as conn:
+            for item in items:
+                body = (item.get("body") or "").strip()
+                if not body:
+                    continue
+                mark = fingerprint(body)
+                if not item.get("question_key") and conn.execute("SELECT 1 FROM world_stars WHERE fingerprint=? AND deleted_at IS NULL", (mark,)).fetchone():
+                    already += 1
+                    continue
+                star_id = f"st_{uuid.uuid4().hex[:16]}"
+                conn.execute(
+                    "INSERT INTO world_stars(star_id, body, title, source, source_ref, hints_json, owner_id, question_key, question, fingerprint, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (star_id, body, (item.get("title") or "").strip()[:200], item.get("source") or "written", item.get("source_ref") or "",
+                     json.dumps(item.get("hints") or [], ensure_ascii=False), item.get("owner_id") or "", item.get("question_key") or "",
+                     item.get("question") or "", mark, now, now),
+                )
+                made.append(star_id)
+        return made, already
+
+    def answer(self, owner_id: str, key: str, question: str, body: str) -> str:
+        self.figure(owner_id)
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT star_id FROM world_stars WHERE owner_id=? AND question_key=? AND deleted_at IS NULL", (owner_id, key)
+            ).fetchone()
+            if row:
+                conn.execute("UPDATE world_stars SET body=?, question=?, fingerprint=?, updated_at=? WHERE star_id=?",
+                             (body.strip(), question, fingerprint(body), utc_now(), row["star_id"]))
+                return row["star_id"]
+        return self.add_stars([{"body": body, "source": "answer", "owner_id": owner_id, "question_key": key, "question": question}])[0][0]
+
+    def edit_star(self, star_id: str, body: str) -> None:
+        self.star(star_id)
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE world_stars SET body=?, fingerprint=?, updated_at=? WHERE star_id=?", (body.strip(), fingerprint(body), utc_now(), star_id))
+
+    def set_star_gone(self, star_id: str, gone: bool) -> None:
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE world_stars SET deleted_at=? WHERE star_id=?", (utc_now() if gone else None, star_id))
+
+    def link(self, star_id: str, figure_id: str, on: bool) -> None:
+        self.star(star_id), self.figure(figure_id)
+        with self.db.transaction() as conn:
+            conn.execute("INSERT INTO world_links(figure_id, star_id, state) VALUES (?, ?, ?) ON CONFLICT(figure_id, star_id) DO UPDATE SET state=excluded.state",
+                         (figure_id, star_id, "on" if on else "off"))
+
+    def add_figure(self, kind: str, name: str) -> str:
+        name = " ".join(name.split())[:160]
+        if kind not in KINDS or not name:
+            raise ValueError("A name is needed.")
+        for f in self.figures():
+            if f["kind"] == kind and f["name"].casefold() == name.casefold():
+                return f["figure_id"]
+        figure_id, now = f"fg_{uuid.uuid4().hex[:16]}", utc_now()
+        with self.db.transaction() as conn:
+            conn.execute("INSERT INTO world_figures(figure_id, kind, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", (figure_id, kind, name, now, now))
+        return figure_id
+
+    def edit_figure(self, figure_id: str, name: str | None = None, kind: str | None = None, aliases: list[str] | None = None) -> None:
+        figure = self.figure(figure_id)
+        if figure_id == STORY or (kind is not None and kind not in KINDS):
+            raise ValueError("That can't be changed.")
+        name = " ".join((name or "").split())[:160] or figure["name"]
+        others = figure["aliases"] if aliases is None else [a for a in (" ".join(x.split())[:80] for x in aliases) if a and a != name]
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE world_figures SET name=?, kind=?, aliases_json=?, updated_at=? WHERE figure_id=?",
+                         (name, kind or figure["kind"], json.dumps(others, ensure_ascii=False), utc_now(), figure_id))
+
+    def set_figure_gone(self, figure_id: str, gone: bool) -> None:
+        """Letting go of a figure leaves every scrap about it where it is."""
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE world_figures SET deleted_at=? WHERE figure_id=?", (utc_now() if gone else None, figure_id))
+
+    def note_name(self, name: str, kind: str = "", status: str = "found") -> None:
+        with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO world_names(name, kind, status, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET "
+                "status=CASE WHEN world_names.status='no' AND excluded.status='found' THEN 'no' ELSE excluded.status END, "
+                "kind=CASE WHEN excluded.kind='' THEN world_names.kind ELSE excluded.kind END, updated_at=excluded.updated_at",
+                (name, kind, status, utc_now()),
+            )
+
+    def export_markdown(self) -> str:
+        titles = {"person": "People", "place": "Places", "thing": "Things", "law": "Ways of this world"}
+        out = [f"# The world of {self.db.project_name}", ""]
+
+        def tell(figure_id: str, heading: str) -> None:
+            d = self.dossier(figure_id)
+            out.extend([heading, ""])
+            for a in d["answers"]:
+                out.extend([f"*{a['question']}*", "", a["body"], ""])
+            for s in d["stars"]:
+                out.extend(["> " + s["body"].replace("\n", "\n> "), ""])
+
+        if any(s["owner_id"] == STORY for s in self.stars()):
+            tell(STORY, "## The story")
+        figures = self.figures()
+        for kind in KINDS:
+            some = [f for f in figures if f["kind"] == kind]
+            if some:
+                out.extend([f"## {titles[kind]}", ""])
+                for f in some:
+                    tell(f["figure_id"], f"### {f['name']}")
+        stars = self.stars()
+        links = self.linked(stars, figures)
+        loose = [s for s in stars if not links[s["star_id"]] and not s["owner_id"]]
+        if loose:
+            out.extend(["## Still drifting", ""])
+            for s in loose:
+                out.extend([f"### {s['title']}" if s["title"] else "---", "", s["body"], ""])
+        return "\n".join(out)

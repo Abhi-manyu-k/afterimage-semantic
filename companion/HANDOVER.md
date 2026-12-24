@@ -1,0 +1,171 @@
+# Afterimage Companion (v0.8.0) — UI & Engineering Handover
+
+A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
+
+---
+
+## 1. Scope & Privacy Boundary
+
+- **What lives in this public repo (`companion/`):** Generic application code, zero-build UI (`companion/static/`), macOS launcher & one-click installer scripts (`companion/mac/`), documentation, and synthetic premise-free unit tests (`companion/tests/test_companion.py`).
+- **What stays strictly outside Git:** Manuscripts, SQLite databases, backups, logs, embeddings caches, evaluation corpora, blind rating sheets, and screenshots.
+  - macOS default data dir: `~/Library/Application Support/Afterimage Companion/`
+  - Linux default data dir: `${XDG_DATA_HOME:-~/.local/share}/afterimage-companion/`
+  - Override any platform: `AFTERIMAGE_COMPANION_DATA_DIR=/path/to/private/dir`
+- **Root research repo isolation:** Files at the repository root (`4d3f8a0`) are untouched. The old research classification modules and heads are **never imported** by `companion/`. `listener.py` and `ear.py` carry over the method, rewritten without torch.
+- **What leaves the computer:** nothing by itself. `lookup.py` sends the words in the box to Wikipedia when the button is pressed; `listener.py` and Ollama download a model when asked (the installer asks for the listener).
+- **Default project:** Every fresh data dir opens on a blank `default` project (`0` chapters, `0` pieces).
+
+---
+
+## 2. UI Refinement Guide (Zero-Build Frontend)
+
+No bundler, Node toolchain, or build step is required. Edit files in `companion/static/` and refresh the browser (or restart `Afterimage.app`).
+
+### Fast Edit-and-Refresh Loop
+```sh
+./companion/run.sh --port 8765
+# Open http://127.0.0.1:8765, edit companion/static/*, refresh.
+# When finished, rebuild your local Mac app bundle:
+./companion/mac/build_mac_app.sh
+```
+
+### Frontend File Map
+| File | Responsibility |
+|---|---|
+| `static/index.html` | The shell (`#sky`, `#chrome`), five rooms (`#today`, `#world`, `#letters`, `#book`, `#mornings`), `#margin` (the companion beside a page) and the dialogs. |
+| `static/app.css` | Palette, type, shell, Today, Mornings, dialogs. Two lights: `body[data-light="night"\|"day"]`. |
+| `static/book.css` | The Book room. Its older token names are mapped onto the palette at the top of the file. |
+| `static/world.css` | The World room, its panel, and the dialogs for naming and bringing notes in. |
+| `static/letters.css` | The Pieces room (`letters` everywhere in the code), and every kind of paper in it. Papers are sized in `em`, so one drawing serves the page being written and the small ones in the pile. |
+| `static/js/main.js` | Rooms, shortcuts, the `⌘K` command list, startup. |
+| `static/js/today.js` | The daily page: saving, drafts, sunrise, caret following, selection bar, finishing, versions. |
+| `static/js/sky.js` | The sky as one WebGL shader. The date seeds its colours, so a day always looks like itself. Also draws the Mornings strips and the saved picture. `up.tilt` raises the camera from the horizon into World's night, with the Milky Way and the moon. |
+| `static/js/heavens.js` | The writer's stars and constellations on a 2D canvas over that sky: layout, camera, pointing, names, shooting stars. |
+| `static/js/city.js` | Draws the old city on the horizon once, as three rows of roofs plus lamps, and hands it to `sky.js` as a texture. The hills are the other choice in Settings. |
+| `static/js/letters.js`, `sheets.js` | The Pieces room, and how each form (page, letter, postcard, email, note, playlist) looks. |
+| `static/js/world.js` | World's guide (one question at a time) and side panel. |
+| `static/js/gather.js` | Bringing notes in. |
+| `static/js/paper.js` | A plain textarea plus a hidden twin that measures where characters sit. |
+| `static/js/talk.js` | The conversation with the local model, shared by every room, the box for looking things up, and the state of the model as it wakes. |
+| `static/js/mornings.js`, `palette.js`, `settings.js`, `util.js` | As named. |
+| `static/js/book.js` | The manuscript studio. |
+| `static/fonts/` | Newsreader, Tiro Devanagari Hindi, and for Pieces La Belle Aurore, Nothing You Could Do, Courier Prime and Kalam (Devanagari only), all under the SIL Open Font License (texts included). |
+
+### Ideas the design rests on
+- **The sun belongs to the writer, the companion is its complement.** Amber (`--sun`) marks the writer's light; blue-green (`--echo`) marks anything the past or the companion says. Keep them apart.
+- **The page is never judged.** No streaks, no red, no scores. A short morning is a dark sky.
+- **Writing clears the room.** `body.writing` fades everything but the words until the pointer moves.
+- **The companion does not write the page.** Its replies are never inserted into the text. Choosing a what-if makes it the question; the answer is still the writer's.
+- **No form is the right one.** A piece starts as a plain page. Prompts mostly name no form, never come from the same sort twice running, and step back from whatever the last few pieces were (`next_spark`).
+- **Loose pieces are ordinary pieces.** They live in the open book with a few extra details in `letter_notes`, so everything in Book works on them. Loose ones sit in a last chapter that is left out of the reading order.
+- **The city says nothing.** It has no labels, nothing to click and nothing that moves except lamps. It is there to look at and forget.
+- **World asks, it does not file.** One question is on screen, always with a way to pass. Knowledge shows as light (a brighter star, a fuller moon), never as a number or a form with empty boxes.
+
+### Rules worth keeping
+- Never wait on the network before keeping words: `today.js` puts a draft in `localStorage` on every keystroke, then saves after 500 ms.
+- In `book.js`, `flushAutosave` reads the piece id and its text together, and runs before any change of piece. Splitting those loses words.
+- The browser reveals the caret by itself on each key, which cancels native smooth scrolling. `followCaret` drives its own.
+- Star positions are seeded by id, so a constellation keeps its shape between visits. Changing the seeds in `heavens.js` rearranges everyone's sky.
+- Names on the sky are real buttons, and every scrap can be reached from the side panel, so World works without a mouse.
+- Dialogs used by more than one room live outside `<main>`.
+- Keep `"Afterimage Companion"` in `<meta name="description">`, and load nothing from another host. Tests check both.
+
+### The Mac window
+`mac/launch_mac.py` lets the page run behind the traffic lights and then adds `native-mac` to `<html>`, which pads Book's bar and turns on the drag areas (`.pywebview-drag-region`). If that fails, the ordinary title bar stays. The page reports unsaved words through `pywebview.api.unsaved()`, and closing waits up to two seconds for them.
+
+---
+
+## 3. Backend Module Map
+
+| File | Role |
+|---|---|
+| `companion/__init__.py` | Package version (`__version__ = "0.8.0"`). |
+| `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
+| `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
+| `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
+| `companion/journal.py` | Morning pages, earlier wording, conversations, app settings and daily backups in `journal.sqlite3`, apart from every book. |
+| `companion/muse.py` | Afterimages, openings, echoes, the line to keep, and the companion's instructions. |
+| `companion/daily_api.py` | Routes for all of the above, search, model discovery, and writing exports to disk. |
+| `companion/world.py` | One book's world: scraps, figures, links and answers (`world_*` tables in the book's database), names found in the text, and `next_step()`, which picks the one thing to ask now. The questions are in `QUESTIONS`. |
+| `companion/world_api.py` | Routes for World and import, and what the model is asked there. Names from the model are kept only when they are verbatim in the notes. |
+| `companion/letters.py` | The Pieces room: every piece, two people if there are any, what is loose and what is placed, what to write next (`next_spark`), and what the companion is shown (`as_text`). |
+| `companion/letters_api.py` | Routes for Pieces and the questions asked of the model there. Each question names the parts of the book it needs: small models mix things up when shown more. |
+| `companion/ear.py` | How each person writes, by evidence for and against every word they use (the scoring from the root `memory.py`, in plain Python), and the closest passages to a piece. |
+| `companion/listener.py`, `listener_turn.npy` | The repository's own model as a listener: SmolLM2-135M, layer 24, mean of unit states, partial whitening (power −0.25, as `Memory.observe`), in numpy. Keeps vectors by fingerprint in `listener/heard.sqlite3`, never words. The turn was fitted once on 530 passages from public-domain texts (NLTK's Gutenberg selection: Carroll, Burgess, the King James Bible, Whitman, Shakespeare, Milton, Blake; and US inaugural addresses) and tested on five other authors. |
+| `companion/lookup.py` | Wikipedia, only on a click, only the words shown. `hold_back` turns a streamed `LOOK UP:` line into an offer. |
+| `companion/gather.py` | Read-only import: Obsidian (only vaults listed in its own config), Apple Notes (JXA through `osascript`), files, paste. |
+| `companion/keeper.py` | Starts and stops the local model with the app. A helper process holds a pipe from the app and undoes only what it did when the pipe closes, so quitting and crashing are covered too. Started from `__main__.py` and `launch_mac.py`, never by `create_app`. |
+| `companion/models.py` | Pydantic request models for FastAPI routes. |
+| `companion/app.py` | FastAPI loopback-only REST server, static mount, `active_llm()` gate, `/api/llm/test`. Refuses any request whose `Host` is not loopback or whose `Origin` is another site. |
+| `companion/multilingual.py` | Unicode NFC tokenization, script detection, RTL dominance, span-preserving sentence splitter (`।`, `۔`), compact Devanagari/Urdu-to-Latin folding. |
+| `companion/embeddings.py` | Pluggable offline embeddings (`AFTERIMAGE_EMBEDDING_MODEL`, default `sentence-transformers/all-MiniLM-L6-v2`, `local_files_only=True`, isolated SQLite `_neural_provider_key`) with corpus-level multilingual lexical TF-IDF fallback. |
+| `companion/recompute.py` | Span-verified claim/facet extraction (`_ACTION_BUCKETS`, `_TIME_EXPR_RE`, `_RITUAL_RE`, `_NARRATIVE_ACTOR_RE`, `_NOTICE_OR_CATALOGUE_RE`), stale-connection invalidation. |
+| `companion/surprise.py` | 3-strata hybrid bounded shortlist, inventory/notice decoy guards, structural pattern scoring (`ritual_or_habit_echo`, `delayed_question_answer`, `imagined_vs_lived_asymmetry`, `public_vs_private_contradiction`, `place_change_contrast`, `omission_or_playlist_echo`, `revision_echo`), `verify_citation()`, blind A/B comparison, `evidence_summary`. |
+| `companion/epistemic.py` | Hard visibility gates (future-chapter, private/unsent/lost, `disclosure_route`, out-of-order receipt, playlist `recipient_heard_version`, unknown sender tagging), staged reply drafting, post-generation epistemic leakage guard. |
+| `companion/ambiguity.py` | On-demand "Can this still be read both ways?" check separating displayed markers vs. independent evidence, zero probabilities/percentages, deliberate contradiction vs. continuity mistake. |
+| `companion/learning.py` | Human-checkpoint-only scoped linear preference rules (machine-origin edits ignored, weak edits filtered, reversible), raw-text 2-wording comparator (`compare_raw_wordings`). |
+| `companion/llm.py` | Loopback-only connector: Ollama's own protocol where it is Ollama (it can say how much to read and not to think first), OpenAI-compatible elsewhere (`GET /models`, `POST /chat/completions`), reporting `available`, `server_reachable`, `preferred_model`, `models`, and honest fallback reasons. |
+| `companion/io_formats.py` | Readable Markdown export (`reader` / `chronology`) and lossless JSON export/import preserving IDs, revisions, playlist duplicates/gaps/versions, uncertainty, privacy, dismissed pairs, and preference state. |
+| `companion/evaluation.py` | Generic acceptance evaluator reading external bundle + answer key outside DB, prompts, and indexes. |
+| `companion/mac/` | `launch_mac.py` (`pywebview` → chromeless Chromium app window → browser fallback, `--dry-run`), `build_mac_app.sh` (`.app` bundle builder), `install_mac.command` (one-click macOS installer), `get.sh` (the one-line install and update), `app_icon.svg`. |
+| `companion/tests/` | `test_companion.py` (20: manuscript, launcher, installer), `test_daily.py` (15: journal, companion, saving, access), `test_world.py` (21: World, import, model starting and stopping, using stand-ins) `test_letters.py` (19: Pieces, voices, what the model is shown and how it is asked) and `test_listener.py` (13: the listener and looking things up, with stand-ins for both). |
+
+---
+
+## 4. REST API Contract
+
+All endpoints live strictly on `127.0.0.1` (default port `8765`).
+
+| Group | Endpoints |
+|---|---|
+| Health & Projects | `GET /api/health` · `GET /api/projects` · `POST /api/projects` · `POST /api/projects/{name}/select` |
+| Manuscript & Chapters | `GET /api/manuscript` · `POST /api/chapters` · `PATCH /api/chapters/{chapter_id}` · `DELETE /api/chapters/{chapter_id}` · `POST /api/chapters/reorder` |
+| Pieces, Revisions & Playlists | `POST /api/pieces` · `GET /api/pieces/{piece_id}` · `PATCH /api/pieces/{piece_id}` · `POST /api/pieces/{piece_id}/checkpoint` · `DELETE /api/pieces/{piece_id}` · `POST /api/pieces/{piece_id}/restore` · `POST /api/pieces/reorder` · `GET /api/pieces/{piece_id}/revisions` · `POST /api/pieces/{piece_id}/revisions/{revision_id}/restore` · `PUT /api/pieces/{piece_id}/playlist` |
+| Perspective & Replies | `POST /api/pieces/{piece_id}/perspective` · `POST /api/pieces/{piece_id}/reply-draft` · `POST /api/reply-drafts/{draft_id}/accept` · `POST /api/reply-drafts/{draft_id}/discard` |
+| Ambiguity & Discovery | `POST /api/pieces/{piece_id}/both-ways` · `POST /api/pieces/{piece_id}/surprise` · `POST /api/pieces/{piece_id}/surprise/blind-compare` · `POST /api/connections/{connection_id}/action` |
+| Learning & Local LLM | `GET /api/learning/preferences` · `PATCH /api/learning/settings` · `POST /api/llm/test` · `POST /api/learning/compare-wordings` · `POST /api/learning/preferences/{rule_id}/action` |
+| Daily pages | `GET /api/today/{day}` · `GET /api/days` · `PUT /api/days/{day}` · `GET /api/days/{day}/snapshots` · `POST /api/days/{day}/opening\|line\|echo\|to-book` |
+| Talk (NDJSON stream) | `POST\|DELETE /api/days/{day}/talk` · `GET\|POST\|DELETE /api/pieces/{piece_id}/talk` |
+| App | `GET /api/search?q=` · `GET\|PATCH /api/settings` · `GET /api/companion/discover` · `POST /api/companion/connect\|start\|fetch` · `POST /api/listener/fetch` · `POST /api/lookup` · `POST /api/save` · `POST /api/save/picture/{day}` |
+| World | `GET /api/world` · `POST /api/world/next\|stars\|figures\|answers\|scene\|ask\|whatif\|look\|names/dismiss` · `GET\|PATCH /api/world/stars/{id}` · `POST /api/world/stars/{id}/link` · `GET\|PATCH /api/world/figures/{id}` · `GET\|POST\|DELETE /api/world/figures/{id}/talk` (`story` is an id too) |
+| Pieces room | `GET /api/letters` · `POST /api/letters` · `POST /api/letters/begin\|spark\|ask` · `PATCH /api/letters/about` · `GET\|PATCH /api/letters/{id}` · `POST /api/letters/{id}/place\|loosen\|doors` · `GET\|POST\|DELETE /api/letters/{id}/talk` |
+| Bringing notes in | `GET /api/gather/sources` · `POST /api/gather/list\|bring` |
+| Export, Import & Undo | `GET /api/export/markdown?order=reader\|chronology` · `GET /api/export/json` · `POST /api/import/json` · `POST /api/undo` |
+
+---
+
+## 5. Architecture Honesty: Learned vs. Optional Local Models vs. Heuristics vs. Rules
+
+- **Neural training / fine-tuning:** None. No weights are trained inside `companion/`. The listener is a frozen network plus a fixed matrix, re-centred on the pages it is comparing.
+- **Adaptive / learned state:**
+  1. Corpus-level IDF weights (`embeddings.py`), deterministically recomputed from active `manuscript` pieces.
+  2. Scoped linear preference rules (`learning.py`), stored reversibly in SQLite from deliberate human checkpoints only (`scope_correspondent`, `scope_form`).
+- **Optional offline embedding model:** `EmbeddingManager` probes `AFTERIMAGE_EMBEDDING_MODEL` (default `sentence-transformers/all-MiniLM-L6-v2`) with `local_files_only=True`. Independent of the LLM toggle.
+- **Optional local LLM:** Off by default (`llm_enabled: false`). When opted in against a loopback OpenAI-compatible server (e.g. LM Studio on `127.0.0.1:1234/v1`), used for the companion's questions and the line it suggests keeping (`muse.py`, accepted only when it is verbatim in the page), optional reply drafting (`epistemic.py`) and sharpening already-verified `Surprise` options (`surprise.py`). Replies pass a deterministic post-generation leakage guard checking distinctive tokens exclusive to shielded or future pieces.
+- **Hardcoded invariants:** Loopback-only host enforcement, verbatim `body` preservation, exact `revision_id` + character-span/track-entry citation verification, future/private/receipt/version visibility gates, zero existence probabilities/percentages in `both-ways`, and permanent exclusion of dismissed connections.
+
+---
+
+## 6. Verification & macOS Packaging
+
+```sh
+# Isolated environment (do not install into research venv)
+python3 -m venv companion/.venv
+companion/.venv/bin/pip install -r companion/requirements.txt
+
+# Run all 73 tests
+PYTHONPATH=. companion/.venv/bin/python -m unittest discover -s companion/tests -v
+
+# Optional: native macOS Cocoa window & offline embeddings
+companion/.venv/bin/pip install pywebview
+# companion/.venv/bin/pip install sentence-transformers
+
+# Optional: alternate offline-cached multilingual encoder
+AFTERIMAGE_EMBEDDING_MODEL="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2" ./companion/run.sh
+
+# Build double-clickable Afterimage.app into ~/Applications/
+./companion/mac/build_mac_app.sh
+open ~/Applications/Afterimage.app
+```
+
+- `companion/mac/install_mac.command` provides a space-path-safe one-click installer that deploys into `~/Library/Application Support/Afterimage Companion/runtime/companion/` without ever touching existing `projects/` databases or `.venv/`.
