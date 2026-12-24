@@ -65,6 +65,11 @@ echo "  Afterimage — One-Click Mac Installer"
 echo "============================================"
 echo ""
 
+if [[ "$(uname -s)" == "Darwin" ]] && pgrep -f "companion.mac.launch_mac" >/dev/null 2>&1; then
+  echo "Afterimage is open. Quit it with Cmd-Q, then run this again." >&2
+  exit 1
+fi
+
 # 1. Locate payload directory.
 PAYLOAD_SRC=""
 if [[ -d "$SCRIPT_DIR/.payload/companion" ]]; then
@@ -83,13 +88,31 @@ fi
 export PATH="/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/Current/bin:$PATH"
 PYTHON_BIN=""
 for candidate in python3 python3.13 python3.12 python3.11 python3.10; do
-  if command -v "$candidate" >/dev/null 2>&1; then
+  found="$(command -v "$candidate" 2>/dev/null || true)"
+  # On a new Mac /usr/bin/python3 is only a request to install developer tools. Don't set that off.
+  if [[ "$found" == "/usr/bin/python3" ]] && command -v xcode-select >/dev/null 2>&1 && ! xcode-select -p >/dev/null 2>&1; then
+    continue
+  fi
+  if [[ -n "$found" ]]; then
     if "$candidate" -c 'import sys, venv; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
       PYTHON_BIN="$(command -v "$candidate")"
       break
     fi
   fi
 done
+
+if [[ -z "$PYTHON_BIN" && "$(uname -s)" == "Darwin" ]]; then
+  # No recent Python here, which is usual. Fetch a private copy for Afterimage alone, using uv from Astral.
+  # Nothing is added to the rest of the Mac, and removing the runtime folder removes it.
+  echo "Getting a private copy of Python for Afterimage..."
+  mkdir -p "$RUNTIME_ROOT"
+  if curl -LsSf https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$RUNTIME_ROOT/uv" sh >/dev/null 2>&1; then
+    export UV_PYTHON_INSTALL_DIR="$RUNTIME_ROOT/pythons"
+    if "$RUNTIME_ROOT/uv/uv" python install --no-bin 3.13; then
+      PYTHON_BIN="$("$RUNTIME_ROOT/uv/uv" python find --managed-python 3.13 2>/dev/null || true)"
+    fi
+  fi
+fi
 
 if [[ -z "$PYTHON_BIN" ]]; then
   echo "Error: Python 3.10 or newer (with venv) is required to run Afterimage locally." >&2
@@ -198,8 +221,8 @@ echo "  Afterimage is installed and ready!"
 echo "============================================"
 echo "App:           $APP_DEST"
 echo "Private data:  $DATA_DIR"
-echo "Your companion: start LM Studio, Ollama or another local model app, then in Afterimage"
-echo "               press Cmd-, and choose Look for local models. Writing works without it."
+echo "Your companion: in Afterimage, press Cmd-, to choose the model on this Mac it should wake and"
+echo "               put to sleep with itself, or to get one that fits. Writing works without it."
 echo "Optional ML:   AFTERIMAGE_EMBEDDING_MODEL=\"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2\""
 echo ""
 echo "You can delete this installer folder anytime."

@@ -21,20 +21,14 @@ Form = Literal["letter", "postcard", "email", "note", "playlist"]
 Arrived = Literal["", "unknown", "delivered", "sent_unconfirmed", "unsent_draft", "private_only", "delayed", "lost", "shared_playlist"]
 
 SYSTEM_PROMPT = (
-    "You are helping someone make their first book. It is told only through what two people send each other: letters, postcards, emails, notes, playlists. "
-    "You are not the writer. Never write or rewrite any of it, not even one line. Ask, notice, and quote their exact words when you refer to them. "
-    "Never present an invention as something they wrote. If something is left open on purpose, do not settle it. "
-    "Use plain words, no writing-class terms, no praise, no headings. At most four short sentences. "
-    "Reply in the language they are writing in. "
+    "You are a careful first reader for someone writing their first book, which is told only in what two people send each other. "
+    "You never write or rewrite any of it, not even one line. You notice, and you ask. "
+    "Quote their exact words, in quotation marks, and never put words there that aren't on the page. "
+    "If the book leaves something open on purpose, leave it open. "
+    "Use short plain sentences, four at most. No praise, no headings, no lists. Reply in the language they are writing in. "
     "If the writer says they may hurt themselves or are in danger, set all of this aside: say plainly that you are only a program on their computer, "
     "and ask them to contact local emergency services or someone they trust right now."
 )
-ASKS = {
-    "unsaid": "What is this piece not saying? Quote the place where you can feel it, and ask me one question about it.",
-    "voice": "Does this sound like the person who signed it, going by the other things they wrote? Quote one line that does and one that could be anybody.",
-    "reader": "What would the person receiving this notice first, and what might they get wrong?",
-    "drift": "I said what this book must not become. Does this piece lean that way anywhere? Quote the line if so. If it doesn't, say so in one sentence.",
-}
 
 
 class Begin(BaseModel):
@@ -103,37 +97,87 @@ class Talk(BaseModel):
     shown: str = Field(default="", max_length=20_000)
 
 
+def question(letters: Letters, piece_id: str, ask: str) -> tuple[str, str]:
+    """What the model is shown, and what it is asked, for one of the ready-made questions. Names do better than roles."""
+    piece = letters.piece(piece_id)
+    sender = piece["from"] or "the person writing"
+    reader = piece["to"] or next((p["name"] for p in letters.about()["people"] if p["name"] != sender), "the other one")
+    kind = {"letter": "letter", "postcard": "postcard", "email": "email", "note": "private note", "playlist": "playlist"}.get(piece["form"], "piece")
+    if ask == "unsaid":
+        return letters.as_text(piece_id, only=("answers",)), (
+            f"{sender} is keeping something from {reader} in this {kind}. Find the place where you can feel it: a subject dropped too fast, an odd detail, a joke in the wrong spot. "
+            f"Reply in this order. First quote that place, under fifteen words. Then one sentence on what {sender} seems to be stepping around. "
+            "Then one question for me, the writer, that the page doesn't already answer.")
+    if ask == "voice":
+        most, least = letters.lines_for(piece_id)
+        if most:
+            return letters.as_text(piece_id, only=("voice",)), (
+                f"Counting words, the line here most like {sender} is “{most}” and the least like {sender} is “{least}”. "
+                "In one sentence each, tell me what the first line does that the second doesn't. Don't rewrite either.")
+        return letters.as_text(piece_id, only=("voice", "near")), (
+            f"Quote the one line in this {kind} that only {sender} could have written, and one that anybody could have written. Say why in one sentence each.")
+    if ask == "reader":
+        return letters.as_text(piece_id, only=("answers",)), (
+            f"{reader} has just read this {kind} from {sender}. First quote the words that will stay with {reader} longest, and say in one sentence why those. "
+            f"Then quote the words {reader} is most likely to take the wrong way, and say in one sentence how.")
+    avoid = letters.about()["avoid"] or "a book I have read before"
+    return letters.as_text(piece_id, only=()), (
+        f"I don't want my book to become this: “{avoid}” "
+        f"Is there a line in this {kind} that belongs in that book instead of mine? If there is, quote it and say in one sentence what it has in common with it. "
+        "If there really isn't, say only that this one doesn't lean that way.")
+
+
 def one_line(text: str | None, longest: int) -> str:
     lines = [ln.strip().strip('"“”*') for ln in (text or "").splitlines() if ln.strip()]
     return lines[-1] if lines and len(lines[-1]) <= longest else ""
 
 
-def model_spark(llm: LocalLLMClient, letters: Letters, sender: str) -> str:
+def model_spark(llm: LocalLLMClient, letters: Letters, sender: str, said: list[str] | None = None) -> str:
     """A next letter, suggested from what is already there. Empty if the model can't."""
+    other = next((p["name"] for p in letters.about()["people"] if p["name"] != sender), "the other one")
+    tried = f"You have already suggested these, so choose something else: {' / '.join(said[-4:])}\n" if said else ""
     result = llm.generate(
-        SYSTEM_PROMPT + f" Now suggest one thing {sender} could write next, and in which form. Start from a specific detail in what is already written. "
-        "Say what to write about, not what to say. One sentence, under 28 words, nothing else.",
-        letters.overview(), max_tokens=110, temperature=0.9, timeout=60,
+        SYSTEM_PROMPT,
+        f"{letters.overview()}\n\n{tried}Suggest what {sender} could write to {other} about next. Choose one small thing above, an object, a place or a remark, that is mentioned once and never explained. "
+        f"Say what it is, where it came up, and what about it {sender} hasn't told {other}. One sentence, 15 to 30 words, beginning with “{sender} could”. "
+        "Don't make up anything that happened, and don't write the letter.",
+        max_tokens=110, temperature=0.8, timeout=60,
     )
     return one_line(result["text"], 260)
 
 
 def two_doors(llm: LocalLLMClient, letters: Letters, piece_id: str) -> dict[str, str]:
-    """How one piece reads if the open question goes each way."""
+    """The one line in a piece that turns with the open question, and what it says each way. Asking about one line
+    both ways beats asking about each way alone: a small model then has to tell the two apart."""
     wondering = letters.about()["open"]
-    page = letters.as_text(piece_id, 3600)
-    out = {}
-    for side in ("one", "other"):
-        result = llm.generate(
-            SYSTEM_PROMPT + " Read the first piece below while believing one thing is true. Say in at most two sentences how it reads then, "
-            "quoting the line that changes most. If a line makes this belief impossible, quote it and say so.",
-            f"{page}\n\nBelieve this is true: {wondering[side] or wondering['question']}", max_tokens=160, temperature=0.4, timeout=60,
-        )
-        out[side] = re.sub(r"\n{2,}", "\n", (result["text"] or "").strip())[:700]
-    return out
+    piece = letters.piece(piece_id)
+    ask = (
+        f"{letters.as_text(piece_id, only=())}\n\n"
+        f"A reader of this book will never be told which of these is true{': ' + wondering['question'] if wondering['question'] else '.'}\n"
+        f"A. {wondering['one'] or 'Yes.'}\nB. {wondering['other'] or 'No.'}\n"
+        f"Find the one sentence in {piece['from'] + chr(39) + 's' if piece['from'] else 'the'} words above that reads differently depending on which the reader believes. "
+        "Prefer an odd or lonely one. Reply in exactly these three lines and nothing else:\n"
+        "LINE: the sentence, copied exactly\n"
+        "A: what a reader who believes A hears in it, in under 25 words\n"
+        "B: what a reader who believes B hears in it, in under 25 words"
+    )
+    said: dict[str, str] = {}
+    for warmth in (0.4, 0.8):
+        text = llm.generate(SYSTEM_PROMPT, ask, max_tokens=190, temperature=warmth, timeout=90)["text"] or ""
+        said = {key: value.strip().strip('"“”*').strip() for key, value in re.findall(r"^\W*(LINE|A|B)\b\W*?[:.]\s*(.+)$", text, re.M)}
+        if said.get("A") and said.get("B"):
+            break
+    if not (said.get("A") and said.get("B")):
+        return {"line": "", "one": "", "other": ""}
+    plain = lambda t: " ".join(re.findall(r"\w+", t.casefold()))
+    # Only quote what is truly on the page.
+    line = said.get("LINE", "") if plain(said.get("LINE", "")) and plain(said.get("LINE", "")) in plain(f"{piece['subject']} {piece['body']}") else ""
+    return {"line": line[:400], "one": said["A"][:400], "other": said["B"][:400]}
 
 
 def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
+    suggested: list[str] = []  # this sitting's suggestions, so the companion doesn't repeat itself
+
     def letters() -> Letters:
         return Letters(ctx.db)
 
@@ -169,7 +213,10 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
         if llm is None or not room.ready():
             return {"line": ""}
         sender = room.quieter()
-        return {"line": model_spark(llm, room, sender), "from": sender}
+        line = model_spark(llm, room, sender, suggested)
+        if line:
+            suggested.append(line)
+        return {"line": line, "from": sender}
 
     @app.post("/api/letters")
     def add(req: Piece) -> dict[str, Any]:
@@ -205,7 +252,7 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
     @app.post("/api/letters/{piece_id}/doors")
     def doors(piece_id: str) -> dict[str, Any]:
         llm = ctx.active_llm()
-        return known(lambda: two_doors(llm, letters(), piece_id)) if llm else {"one": "", "other": ""}
+        return known(lambda: two_doors(llm, letters(), piece_id)) if llm else {"line": "", "one": "", "other": ""}
 
     @app.get("/api/letters/{piece_id}/talk")
     def heard(piece_id: str) -> dict[str, Any]:
@@ -220,8 +267,7 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
     def talk(piece_id: str, req: Talk) -> StreamingResponse:
         """The same conversation the piece has in Book, asked with letters in mind."""
         llm = ctx.active_llm()
-        page = known(lambda: letters().as_text(piece_id))
-        said = ASKS[req.ask] if req.ask else req.text.strip()
+        page, said = known(lambda: question(letters(), piece_id, req.ask) if req.ask else (letters().as_text(piece_id), req.text.strip()))
         if not said:
             raise HTTPException(status_code=400, detail="Say something first.")
 

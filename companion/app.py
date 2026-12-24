@@ -94,6 +94,7 @@ class AppContext:
         except ValueError:
             endpoint = "http://127.0.0.1:1234/v1"
         self.llm = LocalLLMClient(endpoint=endpoint, model=settings.get("llm_model") or "")
+        self.llm.hold = bool(self.journal.settings()["llm_with_app"])
 
     def share_model_settings(self) -> None:
         """The local model is connected once for the whole app; projects follow that choice."""

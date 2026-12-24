@@ -17,12 +17,14 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import urlsplit
 
 from .config import validate_loopback_url
 
 WAKE_SECONDS = 60
+# The companion this app offers. Of four small models asked Letters' own questions, it read most closely; one half as big again did no better.
+SUITS = {"model": "qwen3.5:4b", "name": "Qwen 3.5 4B", "size_gb": 3.4}
 
 
 def _first(*paths: str) -> str:
@@ -46,6 +48,40 @@ def installed() -> list[dict[str, str]]:
     if ollama:
         found.append({"id": "ollama", "name": "Ollama", "program": ollama, "endpoint": "http://127.0.0.1:11434/v1"})
     return found
+
+
+def memory_gb() -> float:
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    except (ValueError, OSError, AttributeError):
+        return 8.0
+
+
+def suits_this_mac() -> dict[str, Any]:
+    return {**SUITS, "memory_gb": round(memory_gb()), "ollama": any(a["id"] == "ollama" for a in installed())}
+
+
+def fetch(model: str) -> Iterator[dict[str, Any]]:
+    """Have Ollama download a model, saying how far it has got. Stopping part-way is fine: it carries on from there next time."""
+    from .llm import _open
+
+    app = next((a for a in installed() if a["id"] == "ollama"), None)
+    root = (app or {"endpoint": "http://127.0.0.1:11434/v1"})["endpoint"].removesuffix("/v1")
+    sizes: dict[str, tuple[int, int]] = {}
+    request = urllib.request.Request(f"{root}/api/pull", data=json.dumps({"model": model}).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with _open(request, timeout=120) as reply:
+            for raw in reply:
+                now = json.loads(raw)
+                if now.get("error"):
+                    yield {"error": str(now["error"])[:300]}
+                    return
+                if now.get("digest") and now.get("total"):
+                    sizes[now["digest"]] = (int(now.get("completed") or 0), int(now["total"]))
+                    yield {"done": sum(d for d, _ in sizes.values()), "total": sum(t for _, t in sizes.values())}
+        yield {"ready": True, "endpoint": f"{root}/v1", "model": model}
+    except (urllib.error.URLError, OSError, ValueError):
+        yield {"error": "The download stopped. Check your connection and try again; it carries on from where it was."}
 
 
 def app_for(endpoint: str) -> dict[str, str] | None:
@@ -128,7 +164,9 @@ class _Helper:
         port = str(urlsplit(endpoint).port)
         if app["id"] == "ollama":
             self.server = subprocess.Popen(
-                [app["program"], "serve"], env={**os.environ, "OLLAMA_HOST": f"127.0.0.1:{port}"},
+                [app["program"], "serve"],
+                # One model at a time, and nothing kept for a second conversation: this may be a small computer.
+                env={"OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1", "OLLAMA_FLASH_ATTENTION": "1", **os.environ, "OLLAMA_HOST": f"127.0.0.1:{port}"},
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             self.undo.append(self.stop_server)
@@ -170,6 +208,8 @@ class _Helper:
         before = _loaded(app["id"], endpoint)
         if before is not None and model in before:
             return
+        from .llm import READS
+
         root = endpoint.removesuffix("/v1")
         if before is not None:  # If the app won't say what was loaded, leave its memory alone at the end.
             if app["id"] == "ollama":
@@ -178,8 +218,8 @@ class _Helper:
                 self.undo.append(lambda: self.run(app["program"], "unload", model, timeout=15))
         try:
             if app["id"] == "ollama":
-                _call(f"{root}/api/generate", {"model": model, "keep_alive": "2h"}, timeout=180)
-            else:
+                _call(f"{root}/api/generate", {"model": model, "keep_alive": "2h", "options": {"num_ctx": READS}}, timeout=180)
+            elif not self.run(app["program"], "load", model, "--context-length", str(READS), "--yes", timeout=180):
                 _call(f"{endpoint}/chat/completions", {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "Hello"}]}, timeout=180)
         except (urllib.error.URLError, OSError, ValueError):
             pass

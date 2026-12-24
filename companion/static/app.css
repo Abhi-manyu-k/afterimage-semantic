@@ -270,3 +270,7 @@ dialog[open] { animation: arrive 0.22s var(--ease); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
 }
+#model-found .button { justify-self: start; margin-top: 4px; }
+#model-found progress { width: 100%; height: 6px; margin: 6px 0 4px; appearance: none; -webkit-appearance: none; border: 0; border-radius: 6px; overflow: hidden; background: var(--wash); }
+#model-found progress::-webkit-progress-bar { background: var(--wash); }
+#model-found progress::-webkit-progress-value { border-radius: 6px; background: var(--echo); transition: width 0.4s; }

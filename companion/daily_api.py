@@ -280,14 +280,16 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.patch("/api/settings")
     def patch_settings(req: AppSettingsUpdate) -> dict[str, Any]:
-        return {"settings": journal.update_settings(req.model_dump(exclude_none=True))}
+        settings = journal.update_settings(req.model_dump(exclude_none=True))
+        ctx.llm.hold = bool(settings["llm_with_app"])
+        return {"settings": settings}
 
     @app.get("/api/companion/discover")
     def discover() -> dict[str, Any]:
         servers = discover_servers()
         running = {s["endpoint"] for s in servers}
         asleep = [{"id": a["id"], "name": a["name"]} for a in keeper.installed() if a["endpoint"] not in running]
-        return {"servers": servers, "asleep": asleep}
+        return {"servers": servers, "asleep": asleep, "suits": keeper.suits_this_mac()}
 
     @app.post("/api/companion/start")
     def start(req: StartRequest) -> dict[str, Any]:
@@ -296,6 +298,12 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         if chosen is None or not ctx.keeper.wake(chosen["endpoint"]):
             raise HTTPException(status_code=409, detail="That model app isn't on this Mac.")
         return {"waking": ctx.keeper.now}
+
+    @app.post("/api/companion/fetch")
+    def fetch() -> StreamingResponse:
+        """Download the companion that suits this Mac. Ollama does the downloading and must be awake."""
+        model = keeper.suits_this_mac()["model"]
+        return StreamingResponse((json.dumps(step) + "\n" for step in keeper.fetch(model)), media_type="application/x-ndjson")
 
     @app.post("/api/companion/connect")
     def connect(req: ConnectRequest) -> dict[str, Any]:

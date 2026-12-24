@@ -10,8 +10,9 @@ from collections import Counter
 from typing import Any
 
 from .db import LOOSE_ORDER, CompanionDB
+from .ear import SURE, Voice, closest, describe_voice, passages, two_lines
 from .multilingual import split_sentences_with_spans
-from .world import World
+from .world import STORY, World
 
 TABLES = ("letter_notes",)
 SCHEMA_SQL = """
@@ -304,7 +305,7 @@ class Letters:
             if asked:
                 offer(74 + fresh - i, f"answer:{p['id']}", "letter", f"“{asked}”", f"{p['from']} asked, and nobody has answered. {other} can answer, or very carefully not.", other, reply_to=p["id"])
             elif i < 6:
-                offer(66 + fresh - i, f"answer:{p['id']}", "letter", f"{other} hasn't answered “{named(p)}”.", "What they leave out of the answer can be the answer.", other, reply_to=p["id"])
+                offer(66 + fresh - i, f"answer:{p['id']}", "letter", f"{other} hasn't answered “{named(p).rstrip('.')}.”", "What they leave out of the answer can be the answer.", other, reply_to=p["id"])
         forms = Counter(p["form"] for p in every)
         last = every[-1]["form"] if every else ""
         places = [f["name"] for f in World(self.db).figures() if f["kind"] == "place"]
@@ -327,43 +328,89 @@ class Letters:
 
     # For the local model -------------------------------------------------------
 
-    def as_text(self, piece_id: str, limit: int = 5200) -> str:
-        """One piece, and a little of what surrounds it, as plain text."""
-        piece = self.piece(piece_id)
+    def _said_by(self, name: str, leave_out: str = "") -> list[str]:
+        placed, loose = self.pieces()
+        return [p["body"] for p in [*placed, *reversed(loose)] if p["from"] == name and p["id"] != leave_out and p["body"].strip()]
+
+    def voices(self, leave_out: str = "") -> dict[str, Voice]:
+        names = [p["name"] for p in self.about()["people"]]
+        said = {n: self._said_by(n, leave_out) for n in names}
+        return {n: Voice(said[n], [t for m in names if m != n for t in said[m]]) for n in names}
+
+    def brief(self, limit: int = 1300) -> str:
+        """What the writer has decided about the book, in their own words."""
         about = self.about()
-        parts = [describe(piece)]
+        names = [p["name"] for p in about["people"]]
+        parts = [f"The book: {' and '.join(names)} write to each other."] if names else []
         if about["open"]["question"]:
-            parts.append(f"The writer is deliberately leaving this open: {about['open']['question']}")
-        if about["avoid"]:
-            parts.append(f"The writer does not want the book to become this: {about['avoid']}")
-        if piece["reply_to"]:
+            parts.append(f"Left open on purpose, never to be settled: {about['open']['question']}")
+        world = World(self.db)
+        for figure, label in ((STORY, "the book"), *((p["figure"], p["name"]) for p in about["people"] if p.get("figure"))):
             try:
-                parts.append("It answers this:\n" + describe(self.piece(piece["reply_to"]), 1200))
+                known = world.dossier(figure)
+            except KeyError:
+                continue
+            said = [a["body"] for a in known["answers"]] + [s["body"] for s in known["stars"]]
+            if said:
+                parts.append(f"The writer on {label}: " + " / ".join(" ".join(t.split())[:200] for t in said[:3]))
+        return _fit(parts, limit)
+
+    def near(self, piece: dict[str, Any], most: int = 4) -> list[tuple[str, str]]:
+        """The writer's own passages, from other pieces and from their notes, that sit closest to this one."""
+        placed, loose = self.pieces()
+        kept = [(f"{p['from'] or 'someone'}, “{named(p)}”", t) for p in placed + loose if p["id"] not in (piece["id"], piece["reply_to"]) for t in passages(p["body"])]
+        kept += [("the writer's notes", t) for s in World(self.db).stars() for t in passages(s["body"])]
+        return closest(" ".join([piece["title"], piece["subject"], piece["place"], piece["body"][-1500:]]), kept, most)
+
+    def as_text(self, piece_id: str, limit: int = 4400, only: tuple[str, ...] = ("answers", "book", "voices", "near")) -> str:
+        """One piece, and what the companion should have in mind while reading it, as plain text.
+
+        A small model does better when it is shown only what a question needs, so each question names its parts. It also
+        mixes up two letters unless the one being asked about comes last, under its own name. That one is never cut to make room."""
+        piece = self.piece(piece_id)
+        itself = f"THIS IS THE ONE BEING ASKED ABOUT\n{describe(piece, 3000)}"
+        parts = []
+        if "answers" in only and piece["reply_to"]:
+            try:
+                before = self.piece(piece["reply_to"])
+                parts.append(f"EARLIER, FOR BACKGROUND ONLY. {before['from'].upper() or 'THE OTHER ONE'} HAD WRITTEN THIS\n{describe(before, 900)}")
             except KeyError:
                 pass
-        placed, loose = self.pieces()
-        same = [p for p in reversed(placed + loose) if p["from"] == piece["from"] and p["id"] != piece_id and p["body"].strip()]
-        parts += [f"For comparison, something else by {piece['from'] or 'the same person'}:\n" + describe(p, 700) for p in same[:2]]
-        out = ""
-        for part in parts:
-            if limit - len(out) < 80:
-                break
-            out += part[: limit - len(out)] + "\n\n"
-        return out.strip()
+        if "book" in only:
+            parts.append("ABOUT THE BOOK\n" + self.brief())
+        if "voices" in only or "voice" in only:
+            voices = self.voices(leave_out=piece_id)
+            names = sorted(voices, key=lambda n: n != piece["from"])
+            heard = [describe_voice(n, m, voices[n], voices[m]) for n, m in zip(names, reversed(names))][: 1 if "voice" in only else 2]
+            if any(heard):
+                parts.append("HOW THEY WRITE ELSEWHERE\n" + "\n".join(h for h in heard if h))
+        near = self.near(piece) if "near" in only else []
+        if near:
+            parts.append("FROM ELSEWHERE IN THE WRITER'S OWN PAGES\n" + "\n".join(f"- {where}: “{' '.join(text.split())[:330]}”" for where, text in near))
+        around = _fit(parts, limit - len(itself) - 2)
+        return f"{around}\n\n{itself}" if around else itself
+
+    def lines_for(self, piece_id: str) -> tuple[str, str]:
+        """The line that is most like the person who signed this, and the one that is least."""
+        piece = self.piece(piece_id)
+        voice = self.voices(leave_out=piece_id).get(piece["from"])
+        return two_lines(piece["body"], voice) if voice and min(voice.count, voice.other) >= SURE else ("", "")
 
     def overview(self, limit: int = 4200) -> str:
-        about = self.about()
         placed, loose = self.pieces()
-        out = f"Two people write to each other: {' and '.join(p['name'] for p in about['people'])}.\n"
-        if about["open"]["question"]:
-            out += f"Deliberately left open: {about['open']['question']}\n"
-        if about["avoid"]:
-            out += f"The book must not become: {about['avoid']}\n"
-        for p in [*placed, *reversed(loose)][-14:]:
-            if limit - len(out) < 200:
-                break
-            out += "\n" + describe(p, 260) + "\n"
-        return out
+        parts = [self.brief()]
+        for p in reversed([*placed, *reversed(loose)][-14:]):
+            parts.append(describe(p, 260))
+        return _fit(parts, limit)
+
+
+def _fit(parts: list[str], limit: int) -> str:
+    out = ""
+    for part in parts:
+        if limit - len(out) < 80:
+            break
+        out += part[: limit - len(out)] + "\n\n"
+    return out.strip()
 
 
 def _fill(text: str, names: dict[str, str]) -> str:
@@ -375,7 +422,11 @@ def _fill(text: str, names: dict[str, str]) -> str:
 
 def named(piece: dict[str, Any]) -> str:
     """What to call a piece that may have no title."""
-    said = piece["title"] or piece["subject"] or " ".join(piece["body"].split())
+    body = piece["body"].strip()
+    greeting, _, rest = body.partition("\n")
+    if rest.strip() and len(greeting.split()) <= 3 and greeting.rstrip().endswith((",", ":", "!")):
+        body = rest
+    said = piece["title"] or piece["subject"] or " ".join(body.split())
     return (said if len(said) <= 44 else said[:44].rsplit(" ", 1)[0] + "…") or f"an empty {piece['form']}"
 
 
@@ -388,7 +439,15 @@ def describe(piece: dict[str, Any], limit: int = 2600) -> str:
     for detail in (piece["place"], piece["when"]):
         head += f", {detail}" if detail else ""
     body = [piece["title"] or piece["subject"], *(f"{i}. {t['title']} {t['artist']} {t['annotation']}".strip() for i, t in enumerate(piece.get("tracks", []), 1)), piece["body"]]
-    return f"[{head[0].upper()}{head[1:]}]\n" + "\n".join(b for b in body if b)[:limit]
+    return f"[{head[0].upper()}{head[1:]}]\n" + _both_ends("\n".join(b for b in body if b), limit)
+
+
+def _both_ends(text: str, limit: int) -> str:
+    """How a letter opens and how it closes matter most, so a long one loses its middle."""
+    if len(text) <= limit:
+        return text
+    head = limit * 3 // 5
+    return f"{text[:head].rstrip()} […] {text[head - limit:].lstrip()}"
 
 
 __all__ = ["DETAILS", "FORMS", "Letters", "TABLES", "describe", "named"]

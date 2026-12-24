@@ -8,7 +8,7 @@ export const A_FORM = { letter: "a letter", postcard: "a postcard", email: "an e
 
 const TILT = (id) => { let h = 7; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 export const firstWords = (p, most = 64) => {
-  const said = (p.title || p.subject || p.body || p.tracks?.[0]?.title || "").replace(/\s+/g, " ").trim();
+  const said = (p.title || p.subject || p.body?.replace(/^\s*\S+(\s\S+){0,2}[,:!]\s*\n(?=[\s\S]*\S)/, "") || p.tracks?.[0]?.title || "").replace(/\s+/g, " ").trim();
   return said.length > most ? `${said.slice(0, most).replace(/\s\S*$/, "")}…` : said;
 };
 

@@ -1303,17 +1303,22 @@ function bindGlobalEvents() {
     let payload;
     try { payload = JSON.parse(await file.text()); } catch { showToast("That file isn't an Afterimage copy."); return; }
     // Importing replaces everything in the book it lands in, so it always gets a book of its own.
-    const name = await askText("Name the imported book", { value: `${payload.project_name || "imported"}_copy`, action: "Import", hint: "Letters, numbers, - and _" });
-    if (!name) return;
     const { projects } = await api("/api/projects");
+    const own = payload.project_name || "imported";
+    const name = await askText("What should this book be called here?", { value: projects.includes(own) ? `${own}_copy` : own, action: "Open", hint: "Letters, numbers, - and _" });
+    if (!name) return;
     if (projects.includes(name)) { showToast(`You already have a book called “${name}”. Choose another name.`); return; }
-    const res = await api("/api/import/json", {
+    await flushAutosave();
+    const res = await attempt(() => api("/api/import/json", {
       method: "POST",
       body: JSON.stringify({ payload, target_project: name, replace_existing: true }),
-    });
+    }));
+    if (!res) return;
+    state.activePieceId = null;
     await loadProjects();
     await loadManuscript();
-    showToast(`Imported ${res.imported_pieces} pieces into “${res.active_project}”`);
+    if (document.body.dataset.room !== "book") await goTo(document.body.dataset.room);
+    showToast(`Opened “${res.active_project}”${res.imported_pieces ? `, with ${res.imported_pieces} ${res.imported_pieces === 1 ? "piece" : "pieces"}` : ""}.`);
   });
 }
 

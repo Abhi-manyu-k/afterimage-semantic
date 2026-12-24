@@ -4,13 +4,22 @@ A private place to write every morning, with a companion that runs on your own M
 
 - **Today** opens on a dark sky with a line of your own waiting: what you wrote a year ago, where you stopped yesterday, a question you left open. As you write, the sun comes up. Finish the page and keep one line from it.
 - **World** is the same sky, looking up. Every scrap you have already written is a star. Name someone and the stars about them gather into a constellation. One question at a time helps you find out who they are, where they live and what the story is; the moon grows as you work the story out.
+- **Letters** is for a book told in what two people send each other: letters, postcards, emails, notes, playlists. Write any of them in any order. They stay loose until you want to arrange them, by dragging or by answering “which one does the reader open first?”, and then you can read them through from night to sunrise. If you are leaving something open on purpose, each piece can lean one way or the other, and the thread shows the balance.
 - **Mornings** is your year as strips of sky, one for each morning you wrote. A short page is a dark sky, never a failure, and nothing counts streaks.
 - **Book** is the manuscript studio: chapters, letters, notes, playlists, versions, and readings of the whole.
 - **The companion** (`⌘J`) asks you things and quotes your own words back. It is told not to write for you, and it only ever talks to a model on this computer.
 
 Everything stays on `127.0.0.1`. No accounts, no analytics, no web fonts, no hosted APIs.
 
-## Start
+## Install on a Mac
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/abhi-manyu-k/afterimage-semantic/main/companion/mac/get.sh | bash
+```
+
+This puts Afterimage in Applications and opens it. Run it again to update; quit Afterimage first. If the Mac has no Python 3.10 or newer, a private copy is fetched with [uv](https://docs.astral.sh/uv/) into Afterimage's own folder and nothing else changes. Your writing is never touched.
+
+## Run from this repository
 
 ```sh
 ./companion/run.sh
@@ -41,9 +50,13 @@ python3 -m companion --port 8765
 1. Start a local model app: LM Studio (turn on its local server), Ollama, or a llama.cpp or MLX server.
 2. In Afterimage press `⌘,` and choose **Look for local models**, then pick one. Ports 1234, 11434 and 8080 are checked; **Use another address** covers the rest.
 
+No model yet? With Ollama installed, **Get this companion** in the same place downloads one that suits Afterimage and connects it.
+
 From then on the model starts and stops with Afterimage. If LM Studio or Ollama isn't running, it is started when the app opens and the model is loaded; when the app closes, quits or crashes, that is undone. Anything that was already running is left as it was. Turn this off in Settings. For llama.cpp, MLX and other servers, start them yourself.
 
 Writing, afterimages, echoes, search and every question in World work without a model. With one, World can also ask a question again through your own notes, offer three what-ifs, find names in scripts without capital letters, and think out loud with you about anyone in the sky.
+
+In Letters the companion is shown only what each question needs: the piece, the one it answers, how each of the two people writes, and the closest passages from the rest of your pages. How they write is counted from your own words, with the evidence for and against each word that this repository's earlier research used ([ear.py](ear.py)); nothing is trained and nothing leaves the Mac. A line it quotes in **Read it both ways** is shown only if it is really on the page.
 
 ## Bring in what you have
 
@@ -81,11 +94,11 @@ AFTERIMAGE_EMBEDDING_MODEL="sentence-transformers/paraphrase-multilingual-MiniLM
 
 | Keys | |
 |---|---|
-| `⌘1` `⌘2` `⌘3` `⌘4` | Today, World, Book, Mornings |
+| `⌘1` … `⌘5` | Today, World, Letters, Book, Mornings |
 | `⌘J` | Companion |
 | `Esc` | In World: back to the whole sky, then hide the question |
 | `⌘K` | Find any page, piece or command |
-| `⌘↩` | Finish the page, or keep an answer in World |
+| `⌘↩` | Finish the page, keep an answer in World, or fold a letter away |
 | `⌘,` | Settings |
 | `⌘S` `⌘B` `⌘.` | In Book: save a version, show chapters, focus |
 

@@ -19,6 +19,7 @@ KNOWN_SERVERS = (
     ("Ollama", "http://127.0.0.1:11434/v1"),
     ("llama.cpp or MLX", "http://127.0.0.1:8080/v1"),
 )
+READS = 8192  # how much a model may hold in mind at once: enough for a letter and all that belongs with it
 _THINK_RE = re.compile(r"<think>.*?(?:</think>|\Z)\s*", re.DOTALL)
 
 
@@ -94,6 +95,9 @@ class LocalLLMClient:
     def __init__(self, endpoint: str = DEFAULT_LLM_ENDPOINT, model: str = ""):
         self.endpoint = validate_loopback_url(endpoint)
         self.preferred_model = (model or "").strip()
+        self.hold = False  # keep the model in memory between questions, because Afterimage will put it away itself
+        self._ollama: dict[str, bool] = {}
+        self._plain: set[str] = set()
 
     def set_endpoint(self, endpoint: str, model: str = "") -> None:
         self.endpoint = validate_loopback_url(endpoint)
@@ -114,7 +118,9 @@ class LocalLLMClient:
             payload = json.loads(raw) if raw else {}
             data = payload.get("data", []) if isinstance(payload, dict) else []
             models = [item.get("id", "") for item in data if isinstance(item, dict) and item.get("id")]
-            selected = self.preferred_model if self.preferred_model in models else next(iter(chat_models(models)), None)
+            # Ollama lists "name" as "name:latest". Without this, asking for one model could quietly get another.
+            wanted = {self.preferred_model, f"{self.preferred_model}:latest"}
+            selected = next((m for m in models if m in wanted), None) or next(iter(chat_models(models)), None)
             if selected:
                 reason = f"Connected to local model server on loopback ({selected})."
                 return {
@@ -150,6 +156,42 @@ class LocalLLMClient:
                 "reason": f"No local inference server reachable at {safe_endpoint} ({exc.__class__.__name__}). Using deterministic fallback.",
             }
 
+    def _is_ollama(self) -> bool:
+        """Ollama's own protocol can say how much to read and whether to think. Its OpenAI-style one can't."""
+        if self.endpoint not in self._ollama:
+            try:
+                with _open(f"{self.endpoint.removesuffix('/v1')}/api/version", timeout=1.5) as resp:
+                    self._ollama[self.endpoint] = "version" in json.loads(resp.read().decode("utf-8", errors="replace"))
+            except (urllib.error.URLError, OSError, ValueError, TypeError):
+                return False
+        return self._ollama[self.endpoint]
+
+    def _send(self, model: str, messages: list[dict[str, str]], max_tokens: int, temperature: float, stream: bool, timeout: float) -> Any:
+        """Ask for an answer without a long private think first: on a small computer that would use up the whole reply."""
+        base = validate_loopback_url(self.endpoint)
+        if self._is_ollama():
+            url = f"{base.removesuffix('/v1')}/api/chat"
+            body = {"model": model, "messages": messages, "stream": stream, "think": False,
+                    "options": {"num_predict": max_tokens, "temperature": temperature, "num_ctx": READS}, **({"keep_alive": "2h"} if self.hold else {})}
+            extra: dict[str, Any] = {}
+        else:
+            url = f"{base}/chat/completions"
+            body = {"model": model, "messages": messages, "stream": stream, "max_tokens": max_tokens, "temperature": temperature}
+            extra = {} if base in self._plain else {"reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": False}}
+
+        def post(payload: dict[str, Any]) -> Any:
+            return _open(urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method="POST",
+                                                headers={"Content-Type": "application/json", "Accept": "text/event-stream" if stream else "application/json"}), timeout=timeout)
+
+        try:
+            return post({**body, **extra})
+        except urllib.error.HTTPError as exc:
+            # Some servers refuse settings they don't know. Ask again without them, and remember.
+            if not extra or exc.code not in (400, 422):
+                raise
+            self._plain.add(base)
+            return post(body)
+
     def generate(
         self,
         system_prompt: str,
@@ -169,28 +211,11 @@ class LocalLLMClient:
                 "text": None,
             }
 
-        safe_endpoint = validate_loopback_url(self.endpoint)
-        body = json.dumps(
-            {
-                "model": status["selected_model"],
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-            }
-        ).encode("utf-8")
-        req = urllib.request.Request(
-            f"{safe_endpoint}/chat/completions",
-            data=body,
-            method="POST",
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
-        )
+        messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
         try:
-            with _open(req, timeout=timeout) as resp:
+            with self._send(status["selected_model"], messages, max_tokens, temperature, False, timeout) as resp:
                 payload = json.loads(resp.read().decode("utf-8", errors="replace"))
-            choices = payload.get("choices") or []
+            choices = [payload] if "message" in payload else payload.get("choices") or []
             if choices:
                 text = (choices[0].get("message") or {}).get("content") or ""
                 text = _THINK_RE.sub("", text).strip()
@@ -231,29 +256,16 @@ class LocalLLMClient:
             yield {"error": "no_model" if status["server_reachable"] else "no_server"}
             return
         yield {"model": status["selected_model"]}
-        req = urllib.request.Request(
-            f"{validate_loopback_url(self.endpoint)}/chat/completions",
-            data=json.dumps(
-                {
-                    "model": status["selected_model"],
-                    "messages": messages,
-                    "max_tokens": max_tokens,
-                    "temperature": temperature,
-                    "stream": True,
-                }
-            ).encode("utf-8"),
-            method="POST",
-            headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
-        )
         thinking = ThinkFilter()
         spoke = False
         try:
-            with _open(req, timeout=timeout) as resp:
+            with self._send(status["selected_model"], messages, max_tokens, temperature, True, timeout) as resp:
                 for raw in resp:
-                    line = raw.decode("utf-8", errors="replace").strip()
-                    if not line.startswith("data:"):
+                    data = raw.decode("utf-8", errors="replace").strip()
+                    if data.startswith("data:"):
+                        data = data[5:].strip()
+                    elif not data.startswith("{"):
                         continue
-                    data = line[5:].strip()
                     if data == "[DONE]":
                         break
                     payload = json.loads(data)
@@ -261,7 +273,8 @@ class LocalLLMClient:
                         yield {"error": "failed"}
                         return
                     choices = payload.get("choices") or [{}]
-                    text = thinking.feed((choices[0].get("delta") or {}).get("content") or "")
+                    piece = payload.get("message") or choices[0].get("delta") or {}
+                    text = thinking.feed(piece.get("content") or "")
                     if text:
                         spoke = True
                         yield {"text": text}

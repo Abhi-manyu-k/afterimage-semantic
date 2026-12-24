@@ -365,7 +365,7 @@ async function bothWays() {
   const got = await attempt(() => send("POST", `/api/letters/${id}/doors`));
   if (piece?.id !== id) return;
   if (!got?.one && !got?.other) { $("doors-said").replaceChildren(); return showToast("Your companion couldn't read it just now. Try again in a moment."); }
-  $("doors-said").replaceChildren(...[["one", room.open.one || "If so"], ["other", room.open.other || "If not"]].map(([k, name]) => el("div", {}, el("h3", { textContent: name, dir: "auto" }), el("p", { textContent: got[k], dir: "auto" }))));
+  $("doors-said").replaceChildren(...(got.line ? [el("p", { className: "doors-line", textContent: `“${got.line}”`, dir: "auto" })] : []), ...[["one", room.open.one || "If so"], ["other", room.open.other || "If not"]].map(([k, name]) => el("div", {}, el("h3", { textContent: name, dir: "auto" }), el("p", { textContent: got[k], dir: "auto" }))));
 }
 
 // In order ----------------------------------------------------------------

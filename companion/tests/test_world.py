@@ -19,7 +19,7 @@ from companion import gather, keeper, world_api
 from companion.app import create_app
 from companion.db import CompanionDB
 from companion.io_formats import export_lossless_json, import_lossless_json
-from companion.llm import LocalLLMClient
+from companion.llm import READS, LocalLLMClient
 from companion.tests.test_daily import Client, FakeModel
 from companion.world import KINDS, QUESTIONS, STORY, World, find_names
 
@@ -270,7 +270,7 @@ class KeeperTest(Base):
         script = f"import os, sys\nassert sys.argv[1:] == ['serve']\nos.execv({sys.executable!r}, [{sys.executable!r}, {str(self.server)!r}, {str(self.log)!r}, os.environ['OLLAMA_HOST'].split(':')[1]])\n"
         return {"id": "ollama", "name": "Ollama", "program": self.program("ollama", script), "endpoint": self.url}
 
-    def lmstudio(self) -> dict[str, str]:
+    def lmstudio(self, loads: bool = True) -> dict[str, str]:
         script = f"""
         import os, signal, subprocess, sys
         log, pid = {str(self.log)!r}, {str(self.dir / 'pid')!r}
@@ -281,6 +281,7 @@ class KeeperTest(Base):
             open(log, 'a').write('stopped\\n'); os.kill(int(open(pid).read()), signal.SIGTERM)
         else:
             open(log, 'a').write(' '.join(sys.argv[1:]) + '\\n')
+            sys.exit(sys.argv[1] == 'load' and not {loads!r})
         """
         return {"id": "lmstudio", "name": "LM Studio", "program": self.program("lms", script), "endpoint": self.url}
 
@@ -313,7 +314,11 @@ class KeeperTest(Base):
         k = self.wake(self.lmstudio())
         k.close()
         self.until(lambda: not self.up(), "still running after close")
-        self.assertEqual(self.log.read_text().split("\n")[:4], ["up", "loaded tiny", "unload tiny", "stopped"])
+        self.assertEqual(self.log.read_text().split("\n")[:4], ["up", f"load tiny --context-length {READS} --yes", "unload tiny", "stopped"])
+
+    def test_an_lm_studio_that_cannot_load_by_name_is_simply_asked_something(self) -> None:
+        self.wake(self.lmstudio(loads=False))
+        self.assertEqual(self.log.read_text().split("\n")[2], "loaded tiny")
 
     def test_lm_studio_is_quit_only_if_afterimage_opened_it(self) -> None:
         for open_before in (False, True):

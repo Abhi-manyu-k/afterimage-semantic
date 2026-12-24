@@ -61,7 +61,65 @@ async function look() {
     b.onclick = () => wake(app);
     box.append(b);
   }
-  if (!got.servers.length && !got.asleep.length) box.innerHTML = "<p>There's no model app on this Mac that Afterimage knows. LM Studio and Ollama are both free: install one, download a model in it, then look again.</p>";
+  suggest(box, got);
+}
+
+/** Offer the companion that fits this Mac, unless it is here already. */
+function suggest(box, { suits, servers, asleep }) {
+  if (servers.some((s) => s.models.includes(suits.model))) return;
+  const p = document.createElement("p");
+  if (!suits.ollama) {
+    const nothing = !servers.length && !asleep.length;
+    p.innerHTML = `${nothing ? "There's no model app on this Mac yet." : "Or let Afterimage look after one for you."} Get <a href="https://ollama.com/download" target="_blank" rel="noreferrer">Ollama</a> (it's free), put it in Applications, then look again. Afterimage will offer a companion that fits this Mac, and open and close it for you.`;
+    box.append(p);
+    return;
+  }
+  p.textContent = `${suits.name} suits Afterimage: it reads closely, and it fits a Mac with 8 GB of memory${suits.memory_gb < 12 ? ", like this one, if you close other big apps" : ""}. It's a ${suits.size_gb} GB download, once.`;
+  const b = Object.assign(document.createElement("button"), { type: "button", className: "button primary", textContent: "Get this companion" });
+  b.onclick = () => fetchIt(box, suits, asleep);
+  box.append(p, b);
+}
+
+let fetching = null;
+async function fetchIt(box, suits, asleep) {
+  const p = document.createElement("p");
+  const bar = Object.assign(document.createElement("progress"), { max: 1, value: 0 });
+  const stop = Object.assign(document.createElement("button"), { type: "button", className: "button", textContent: "Stop for now" });
+  bar.setAttribute("aria-label", `Downloading ${suits.name}`);
+  fetching = new AbortController();
+  stop.onclick = () => fetching.abort();
+  p.textContent = "Waking Ollama…";
+  box.replaceChildren(p, bar, stop);
+  try {
+    if (asleep.some((a) => a.id === "ollama")) {
+      await send("POST", "/api/companion/start", { app: "ollama" });
+      for (let i = 0; i < 40; i++) {
+        await new Promise((ok) => setTimeout(ok, 700));
+        if ((await api("/api/companion/discover")).servers.some((s) => s.name === "Ollama")) break;
+      }
+    }
+    const reply = await fetch("/api/companion/fetch", { method: "POST", signal: fetching.signal });
+    const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
+    let held = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      held += value;
+      const steps = held.split("\n");
+      held = steps.pop();
+      for (const step of steps.filter(Boolean).map((s) => JSON.parse(s))) {
+        if (step.error) throw new Error(step.error);
+        if (step.ready) return await connect({ enabled: true, endpoint: step.endpoint, model: step.model });
+        bar.value = step.done / step.total;
+        p.textContent = `${suits.name}: ${(step.done / 1e9).toFixed(1)} of ${(step.total / 1e9).toFixed(1)} GB. You can go on writing.`;
+      }
+    }
+    throw new Error("The download stopped. Try again; it carries on from where it was.");
+  } catch (err) {
+    stop.remove();
+    bar.remove();
+    p.textContent = err.name === "AbortError" ? "Stopped. It will carry on from here next time." : err.message;
+  } finally { fetching = null; }
 }
 
 /** Start a model app that is installed but not running, then list what it has. */
@@ -83,7 +141,7 @@ export async function openSettings() {
     const [{ data_dir }, model] = await Promise.all([api("/api/settings"), refreshModel()]);
     $("data-dir").textContent = data_dir;
     showModel(model);
-    if (!model.enabled) await look();
+    if (!model.enabled && !fetching) await look();
   });
 }
 
