@@ -158,7 +158,7 @@ function showLine({ fresh = true } = {}) {
   const el = $("afterimage-line");
   el.textContent = line.line;
   $("afterimage-source").textContent = line.label;
-  $("afterimage-source").disabled = !line.date;
+  $("afterimage-source").disabled = !line.date && !line.owner;
   $("afterimage-another").classList.toggle("hidden", lines.length < 2);
   if (fresh) {
     el.classList.remove("appearing");
@@ -199,6 +199,7 @@ export async function openDay(date) {
   lines = got.afterimages.length ? got.afterimages : [{ line: got.opening, label: "A place to start", date: "" }];
   lineAt = 0;
   openingSkip = 0;
+  $("afterimage-bring").classList.toggle("hidden", !got.first_time);
   $("afterimage").classList.toggle("hidden", !isToday && Boolean(body.trim()));
   showLine();
   sky.setDate(date);
@@ -238,6 +239,13 @@ async function keepSelection() {
   const line = paper.selection.text.trim().replace(/\s+/g, " ");
   hideBar();
   if (await attempt(() => save({ kept_line: line }).then(() => true))) showToast("Kept. It will find you again some morning.");
+}
+
+async function selectionToStar() {
+  const { text } = paper.selection;
+  hideBar();
+  const made = await attempt(() => send("POST", "/api/world/stars", { body: text.trim(), source: "today" }));
+  if (made) showToast(made.already ? "That one is already in your sky." : "It's a star now.", made.star_id && { label: "See it", run: () => goTo("world", made.star_id) });
 }
 
 async function selectionToBook() {
@@ -407,10 +415,12 @@ export function initToday(deps) {
   $("select-bar").addEventListener("mousedown", (e) => e.preventDefault());
   $("select-keep").onclick = keepSelection;
   $("select-ask").onclick = askAboutSelection;
+  $("select-star").onclick = selectionToStar;
   $("select-book").onclick = selectionToBook;
   $("afterimage-another").onclick = () => { lineAt = (lineAt + 1) % lines.length; showLine(); focusPage(); };
   $("afterimage-ask").onclick = askOpening;
-  $("afterimage-source").onclick = () => goTo("today", lines[lineAt].date);
+  $("afterimage-source").onclick = () => (lines[lineAt].owner ? goTo("world", lines[lineAt].owner) : goTo("today", lines[lineAt].date));
+  $("afterimage-bring").onclick = () => goTo("world", "gather");
   $("page-back").onclick = () => goTo("today", todayDate());
   $("margin-close").onclick = () => setMargin(false);
   $("page-done").onclick = closePage;

@@ -18,7 +18,7 @@ const TROUBLE = {
 
 export class Talk {
   /** `where()` gives the conversation's address; `before()` makes sure the page is saved first. */
-  constructor(root, { where, before, settings }) {
+  constructor(root, { where, before, settings, asks = ASKS, hint = "Say something about this page" }) {
     Object.assign(this, { root, where, before, settings });
     root.classList.add("talk");
     root.innerHTML = `
@@ -28,9 +28,10 @@ export class Talk {
         <p>It asks questions and quotes your own words back to you. It never writes for you, and nothing you write leaves this computer.</p>
         <button type="button" class="button primary">Find my local model</button>
       </div>
+      <p class="talk-waking hidden" role="status"></p>
       <div class="talk-ask">
-        <div class="talk-chips">${ASKS.map(([key, label]) => `<button type="button" data-ask="${key}">${label}</button>`).join("")}</div>
-        <form><textarea rows="1" placeholder="Say something about this page" aria-label="Message to your companion" dir="auto"></textarea>
+        <div class="talk-chips">${asks.map(([key, label]) => `<button type="button" data-ask="${key}">${label}</button>`).join("")}</div>
+        <form><textarea rows="1" placeholder="${hint}" aria-label="Message to your companion" dir="auto"></textarea>
           <button type="submit" class="talk-send" aria-label="Send"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.8 7.2 8 3l4.2 4.2"/></svg></button>
         </form>
         <button type="button" class="talk-forget">Clear this conversation</button>
@@ -54,6 +55,12 @@ export class Talk {
   setConnected(on) {
     this.root.querySelector(".talk-connect").classList.toggle("hidden", on);
     this.root.querySelector(".talk-ask").classList.toggle("hidden", !on);
+  }
+
+  setWaking(text) {
+    const el = this.root.querySelector(".talk-waking");
+    el.textContent = text;
+    el.classList.toggle("hidden", !text);
   }
 
   grow() {
@@ -141,17 +148,27 @@ export class Talk {
 
 /** Keep every open conversation in step with the one model connection. */
 export const talks = [];
+let watching;
+
+/** The model wakes with the app. Until it is ready, say so quietly wherever it would speak. */
+function setModel(model) {
+  const waking = model.enabled && ["starting", "loading"].includes(model.waking?.state);
+  const text = !waking ? "" : model.waking.state === "starting" ? `Waking ${model.waking.name}…` : "Your companion is waking up. The first time each day takes a moment.";
+  talks.forEach((t) => { t.setConnected(model.enabled); t.setWaking(text); });
+  document.body.dataset.model = !model.enabled ? "off" : waking ? "waking" : model.ready ? "ready" : "away";
+  clearTimeout(watching);
+  if (waking) watching = setTimeout(() => refreshModel().catch(() => {}), 1500);
+  return model;
+}
+
 export async function refreshModel() {
   const { model } = await api("/api/settings");
-  talks.forEach((t) => t.setConnected(model.enabled));
-  document.body.dataset.model = model.enabled ? (model.ready ? "ready" : "away") : "off";
-  return model;
+  return setModel(model);
 }
 
 export async function connectModel(values) {
   const { model } = await send("POST", "/api/companion/connect", values);
-  talks.forEach((t) => t.setConnected(model.enabled));
-  document.body.dataset.model = model.enabled ? (model.ready ? "ready" : "away") : "off";
+  setModel(model);
   if (model.enabled && model.ready) showToast(`Your companion is ${model.model}`);
   return model;
 }

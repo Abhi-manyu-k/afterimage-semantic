@@ -3,7 +3,7 @@ import { Paper } from "./paper.js";
 import { Talk, talks } from "./talk.js";
 import { $, api, askText, attempt, command, countWords, esc, saveFile, send, showToast, words, unsaved } from "./util.js";
 
-let paper, talk, openSettings;
+let paper, talk, openSettings, goTo;
 
 const state = {
   manuscript: null,
@@ -400,6 +400,8 @@ async function openPiece(pieceId) {
   $("piece-layer-select").value = piece.epistemic_layer;
   $("piece-title").value = piece.title || "";
   $("piece-body").value = piece.body || "";
+  // A page opened from World keeps what it was opened for in sight until there are words on it.
+  $("piece-body").placeholder = sessionStorage.getItem(`afterimage.prompt.${pieceId}`) || "Write here.";
   paper.fit();
   refreshTalk();
 
@@ -1118,6 +1120,7 @@ function bindGlobalEvents() {
   $("btn-focus-mode").addEventListener("click", () => setFocusMode(!state.focusMode));
   $("btn-exit-focus").addEventListener("click", () => setFocusMode(false));
   
+  $("btn-to-world").addEventListener("click", () => goTo("world"));
   $("btn-start-chapter").addEventListener("click", async () => {
     const ch = await api("/api/chapters", { method: "POST", body: JSON.stringify({ title: "Chapter 1" }) });
     const p = await api("/api/pieces", { method: "POST", body: JSON.stringify({ chapter_id: ch.chapter_id, form: "prose", title: "" }) });
@@ -1351,7 +1354,7 @@ function bookKey(e) {
 const toggleCompanion = () => { setFocusMode(false); setCompanionVisible(!state.companionVisible); refreshTalk(); };
 
 function initBook(deps) {
-  openSettings = deps.openSettings;
+  ({ openSettings, goTo } = deps);
   paper = new Paper($("piece-body"));
   talk = new Talk($("tab-talk"), { where: () => `/api/pieces/${state.activePieceId}/talk`, before: flushAutosave, settings: openSettings });
   talks.push(talk);

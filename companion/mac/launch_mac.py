@@ -181,6 +181,9 @@ def main() -> None:
             print(json.dumps({"ok": True, "url": url, "version": health.get("version"), "active_project": health.get("active_project"), "data_dir": str(resolved_data)}))
             return
 
+        # The model wakes with the window. Its helper notices however this process ends, and lets it rest.
+        app.state.ctx.wake_model()
+
         # 1. Preferred: native macOS Cocoa WebKit window via pywebview.
         try:
             import webview  # type: ignore[import-not-found]
@@ -222,6 +225,7 @@ def main() -> None:
                 break
             time.sleep(0.3)
     finally:
+        app.state.ctx.keeper.close()
         server.should_exit = True
         thread.join(timeout=3.0)
 

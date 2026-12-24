@@ -63,7 +63,7 @@ kbd { font: 11px var(--sans); color: var(--faint); }
 #sky { position: fixed; inset: 0; width: 100%; height: 100%; }
 main { position: absolute; inset: 0; }
 .room { position: absolute; inset: 0; }
-body:not([data-room="today"]) #today, body:not([data-room="mornings"]) #mornings, body:not([data-room="book"]) #book { display: none; }
+body:not([data-room="today"]) #today, body:not([data-room="mornings"]) #mornings, body:not([data-room="book"]) #book, body:not([data-room="world"]) #world { display: none; }
 body:not(.ready) main { opacity: 0; }
 main { transition: opacity 0.7s; }
 
@@ -150,6 +150,8 @@ main { transition: opacity 0.7s; }
 .talk-lead { font: 400 24px/1.25 var(--serif); color: var(--ink); text-wrap: balance; }
 .talk-connect .button { margin-top: 6px; }
 .talk-connect:not(.hidden) ~ .talk-ask, .talk:has(.talk-connect:not(.hidden)) .talk-log { display: none; }
+.talk-waking { margin: 0 0 12px; color: var(--echo); animation: breathe 2.6s ease-in-out infinite; }
+[data-model="waking"] #btn-companion .ghost { animation: breathe 2.2s ease-in-out infinite; }
 .talk-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .talk-chips button { padding: 5px 11px; border-radius: 8px; background: var(--echo-wash); color: var(--echo); transition: background-color 0.15s; }
 .talk-chips button:hover { background: color-mix(in srgb, var(--echo) 22%, transparent); }

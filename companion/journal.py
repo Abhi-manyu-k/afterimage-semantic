@@ -64,6 +64,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "llm_enabled": False,
     "llm_endpoint": DEFAULT_LLM_ENDPOINT,
     "llm_model": "",
+    "llm_with_app": True,  # wake the model with the app, and let it rest after
 }
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

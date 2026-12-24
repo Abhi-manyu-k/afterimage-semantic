@@ -29,6 +29,7 @@ from .learning import (
     recompute_preferences,
     record_checkpoint_evidence,
 )
+from .keeper import ModelKeeper
 from .llm import LocalLLMClient
 from .models import (
     BlindCompareRequest,
@@ -53,6 +54,8 @@ from .models import (
 )
 from .recompute import RecomputeEngine
 from .surprise import apply_connection_action, blind_compare, find_surprise, list_connections
+from .world import World
+from .world_api import add_world_routes
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -72,11 +75,14 @@ class AppContext:
         self.data_dir = get_data_dir(data_dir)
         self.journal = Journal(self.data_dir)
         self.journal.daily_backup()
+        self.keeper = ModelKeeper()
         self.select_project(project_name)
 
     def select_project(self, project_name: str) -> None:
         safe = sanitize_project_name(project_name)
         self.db = CompanionDB(project_name=safe, data_dir=self.data_dir)
+        World(self.db)
+        self.db.daily_backup()
         self.embeddings = EmbeddingManager(self.db)
         self.recompute = RecomputeEngine(self.db, self.embeddings)
         self.share_model_settings()
@@ -87,7 +93,6 @@ class AppContext:
         except ValueError:
             endpoint = "http://127.0.0.1:1234/v1"
         self.llm = LocalLLMClient(endpoint=endpoint, model=settings.get("llm_model") or "")
-
 
     def share_model_settings(self) -> None:
         """The local model is connected once for the whole app; projects follow that choice."""
@@ -107,6 +112,13 @@ class AppContext:
         self.share_model_settings()
         settings = self.journal.settings()
         self.llm.set_endpoint(settings["llm_endpoint"], settings["llm_model"])
+
+    def wake_model(self) -> bool:
+        """Start the connected model's app if it isn't running. Called when the app opens, never by tests."""
+        settings = self.journal.settings()
+        if not (settings["llm_enabled"] and settings["llm_with_app"]):
+            return False
+        return self.keeper.wake(settings["llm_endpoint"], settings["llm_model"])
 
     def active_llm(self) -> LocalLLMClient | None:
         return self.llm if bool(self.db.get_settings().get("llm_enabled", False)) else None
@@ -147,6 +159,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         return FileResponse(STATIC_DIR / "index.html")
 
     add_daily_routes(app, ctx)
+    add_world_routes(app, ctx)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

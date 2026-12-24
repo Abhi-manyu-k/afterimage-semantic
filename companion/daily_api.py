@@ -13,10 +13,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import muse
+from . import keeper, muse
 from .io_formats import export_lossless_json, export_readable_markdown
 from .journal import parse_day
 from .llm import chat_models, discover_servers
+from .world import World
 
 if TYPE_CHECKING:
     from .app import AppContext
@@ -45,6 +46,7 @@ class AppSettingsUpdate(BaseModel):
     light: Literal["sunrise", "day", "night"] | None = None
     face: Literal["serif", "sans", "mono"] | None = None
     size: int | None = Field(default=None, ge=15, le=34)
+    llm_with_app: bool | None = None
 
 
 class ConnectRequest(BaseModel):
@@ -53,13 +55,17 @@ class ConnectRequest(BaseModel):
     model: str | None = None
 
 
+class StartRequest(BaseModel):
+    app: Literal["lmstudio", "ollama"]
+
+
 class ToBookRequest(BaseModel):
     text: str = Field(min_length=1)
     title: str = ""
 
 
 class SaveRequest(BaseModel):
-    kind: Literal["pages", "book-reader", "book-chronology", "book-json"]
+    kind: Literal["pages", "book-reader", "book-chronology", "book-json", "world"]
 
 
 def downloads_dir(data_dir: Path) -> Path:
@@ -95,6 +101,12 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
             raise HTTPException(status_code=400, detail="That is not a date.") from exc
         return day
 
+    def around(flat: str, at: int, needle: str) -> str:
+        start = max(0, at - 40)
+        if start:
+            start = flat.find(" ", start, at) + 1 or at
+        return ("…" if start else "") + flat[start : at + len(needle) + 70]
+
     def model_state() -> dict[str, Any]:
         settings = ctx.db.get_settings()
         enabled = bool(settings["llm_enabled"])
@@ -106,14 +118,22 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
             "endpoint": settings["llm_endpoint"],
             "model": (status or {}).get("selected_model") or settings["llm_model"],
             "models": chat_models((status or {}).get("models", [])),
+            "waking": ctx.keeper.now if ctx.keeper.now["state"] in ("starting", "loading", "failed") else None,
         }
 
     @app.get("/api/today/{day}")
     def today(day: str) -> dict[str, Any]:
         checked(day)
+        lines = muse.afterimages(journal, day)
+        world = World(ctx.db)
+        step = world.next_step()
+        if step["kind"] == "question":
+            # One open question about the book waits among the writer's own lines.
+            lines.insert(min(2, len(lines)), {"kind": "world", "date": "", "line": step["question"], "label": f"Still open about {step['about']}", "owner": step["owner"]})
         return {
             "day": journal.get_day(day),
-            "afterimages": muse.afterimages(journal, day),
+            "afterimages": lines,
+            "first_time": step["kind"] == "gather" and not journal.list_days(),
             "opening": muse.opening(journal, day),
             "messages": journal.messages(f"day:{day}"),
             "settings": journal.settings(),
@@ -234,10 +254,18 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
                             "piece_id": p["piece_id"],
                             "title": p["title"] or "Untitled",
                             "chapter": p["chapter_title"],
-                            "excerpt": flat[max(0, at - 40) : at + len(needle) + 70],
+                            "excerpt": around(flat, at, needle),
                         }
                     )
-        return {"days": journal.search(q), "pieces": pieces[:20]}
+        world = World(ctx.db)
+        figures = [{"id": f["figure_id"], "name": f["name"], "kind": f["kind"]} for f in world.figures() if needle and needle in " ".join((f["name"], *f["aliases"])).casefold()]
+        stars = []
+        for s in world.stars() if needle else []:
+            flat = " ".join(f"{s['title']} {s['body']}".split())
+            at = flat.casefold().find(needle)
+            if at >= 0:
+                stars.append({"id": s["star_id"], "excerpt": around(flat, at, needle)})
+        return {"days": journal.search(q), "pieces": pieces[:20], "figures": figures[:8], "stars": stars[:8]}
 
     @app.get("/api/settings")
     def get_settings() -> dict[str, Any]:
@@ -249,7 +277,18 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.get("/api/companion/discover")
     def discover() -> dict[str, Any]:
-        return {"servers": discover_servers()}
+        servers = discover_servers()
+        running = {s["endpoint"] for s in servers}
+        asleep = [{"id": a["id"], "name": a["name"]} for a in keeper.installed() if a["endpoint"] not in running]
+        return {"servers": servers, "asleep": asleep}
+
+    @app.post("/api/companion/start")
+    def start(req: StartRequest) -> dict[str, Any]:
+        """Start an installed model app that isn't running, so its models can be listed."""
+        chosen = next((a for a in keeper.installed() if a["id"] == req.app), None)
+        if chosen is None or not ctx.keeper.wake(chosen["endpoint"]):
+            raise HTTPException(status_code=409, detail="That model app isn't on this Mac.")
+        return {"waking": ctx.keeper.now}
 
     @app.post("/api/companion/connect")
     def connect(req: ConnectRequest) -> dict[str, Any]:
@@ -264,6 +303,10 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
             raise HTTPException(
                 status_code=400, detail="Use an address on this Mac, such as http://127.0.0.1:1234/v1."
             ) from exc
+        if req.enabled:
+            ctx.wake_model()
+        else:
+            ctx.keeper.rest()
         return {"model": model_state()}
 
     # The native Mac window has no browser downloads, so files are written directly.
@@ -273,6 +316,8 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         name = ctx.db.project_name
         if req.kind == "pages":
             stem, suffix, text = f"Morning pages {datetime.now():%Y-%m-%d}", ".md", journal.export_markdown()
+        elif req.kind == "world":
+            stem, suffix, text = f"{name} world", ".md", World(ctx.db).export_markdown()
         elif req.kind == "book-json":
             stem, suffix, text = f"{name} full copy", ".json", json.dumps(export_lossless_json(ctx.db), ensure_ascii=False, indent=2)
         else:

@@ -234,9 +234,10 @@ def _tail(text: str, limit: int) -> str:
     return text if len(text) <= limit else "…" + text[-limit:]
 
 
-def build_messages(page: str, history: list[dict[str, Any]], ask: str) -> list[dict[str, str]]:
+def build_messages(page: str, history: list[dict[str, Any]], ask: str, system: str = SYSTEM_PROMPT) -> list[dict[str, str]]:
     """Assemble a prompt small enough for a modest local model, with strictly alternating turns."""
-    system = SYSTEM_PROMPT + "\n\nTheir page so far:\n\"\"\"\n" + (_tail(page.strip(), PAGE_CHARS) or "(blank)") + "\n\"\"\""
+    label = "Their page so far" if system is SYSTEM_PROMPT else "Their notes"
+    system = system + f"\n\n{label}:\n\"\"\"\n" + (_tail(page.strip(), PAGE_CHARS) or "(blank)") + "\n\"\"\""
     turns: list[dict[str, str]] = []
     used = 0
     for item in reversed(history):
@@ -257,14 +258,15 @@ def build_messages(page: str, history: list[dict[str, Any]], ask: str) -> list[d
 
 
 def talk(
-    journal: Journal, llm: LocalLLMClient, scope: str, page: str, ask: str, shown: str | None = None
+    journal: Journal, llm: LocalLLMClient, scope: str, page: str, ask: str, shown: str | None = None,
+    system: str = SYSTEM_PROMPT,
 ) -> Iterator[dict[str, Any]]:
     """Stream a reply. The exchange is remembered only once some answer has arrived."""
     history = journal.messages(scope, limit=12)
     said: list[str] = []
     model = ""
     try:
-        for event in llm.stream(build_messages(page, history, ask)):
+        for event in llm.stream(build_messages(page, history, ask, system)):
             if "text" in event:
                 said.append(event["text"])
             model = event.get("model", model)

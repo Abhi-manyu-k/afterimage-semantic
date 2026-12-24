@@ -28,6 +28,8 @@ async function look() {
   shown = [
     ...shown,
     ...found.days.slice(0, found.pieces.length ? 6 : 12).map((d) => ({ label: d.date === todayDate() ? "Today" : longDate(d.date, true), detail: d.excerpt, go: ["today", d.date] })),
+    ...found.figures.map((f) => ({ label: f.name, detail: "in your world", go: ["world", f.id] })),
+    ...found.stars.map((s) => ({ label: "A star", detail: s.excerpt, go: ["world", s.id] })),
     ...found.pieces.map((p) => ({ label: p.title, detail: p.excerpt, go: ["book", p.piece_id] })),
   ];
   draw();

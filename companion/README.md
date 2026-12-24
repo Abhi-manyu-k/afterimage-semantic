@@ -3,6 +3,7 @@
 A private place to write every morning, with a companion that runs on your own Mac.
 
 - **Today** opens on a dark sky with a line of your own waiting: what you wrote a year ago, where you stopped yesterday, a question you left open. As you write, the sun comes up. Finish the page and keep one line from it.
+- **World** is the same sky, looking up. Every scrap you have already written is a star. Name someone and the stars about them gather into a constellation. One question at a time helps you find out who they are, where they live and what the story is; the moon grows as you work the story out.
 - **Mornings** is your year as strips of sky, one for each morning you wrote. A short page is a dark sky, never a failure, and nothing counts streaks.
 - **Book** is the manuscript studio: chapters, letters, notes, playlists, versions, and readings of the whole.
 - **The companion** (`⌘J`) asks you things and quotes your own words back. It is told not to write for you, and it only ever talks to a model on this computer.
@@ -27,7 +28,7 @@ python3 -m companion --port 8765
   - Linux: `${XDG_DATA_HOME:-~/.local/share}/afterimage-companion/`
   - Override: `AFTERIMAGE_COMPANION_DATA_DIR=/path/to/private/dir`
 - New projects start blank (`default`).
-- Never connects to email, notes, music services, or hosted APIs.
+- Never connects to email, music services, or hosted APIs. It reads Apple Notes or an Obsidian vault only when you choose **Bring in notes**, keeps only what you pick, and never changes the originals.
 - Keeps the repository's existing classification research heads and pipelines completely outside the editorial path.
 
 ## Local Engines & Fallbacks
@@ -40,7 +41,20 @@ python3 -m companion --port 8765
 1. Start a local model app: LM Studio (turn on its local server), Ollama, or a llama.cpp or MLX server.
 2. In Afterimage press `⌘,` and choose **Look for local models**, then pick one. Ports 1234, 11434 and 8080 are checked; **Use another address** covers the rest.
 
-Writing, afterimages, echoes and search all work without a model.
+From then on the model starts and stops with Afterimage. If LM Studio or Ollama isn't running, it is started when the app opens and the model is loaded; when the app closes, quits or crashes, that is undone. Anything that was already running is left as it was. Turn this off in Settings. For llama.cpp, MLX and other servers, start them yourself.
+
+Writing, afterimages, echoes, search and every question in World work without a model. With one, World can also ask a question again through your own notes, offer three what-ifs, find names in scripts without capital letters, and think out loud with you about anyone in the sky.
+
+## Bring in what you have
+
+In **World**, choose **Bring in notes**:
+
+- **Obsidian**: your vaults are found by themselves. Properties, comments and embeds are left out; links become names.
+- **Apple Notes**: your Mac asks once whether Afterimage may control Notes. Locked and recently deleted notes are skipped. If you said no, change it in System Settings → Privacy & Security → Automation.
+- **Files or a folder**: Markdown and plain text, or drop them on the window.
+- **Paste**: put `---` on a line of its own between separate thoughts.
+
+Nothing is ticked for you, and bringing the same scrap in twice makes one star.
 
 ## macOS App Quick Start
 
@@ -67,10 +81,11 @@ AFTERIMAGE_EMBEDDING_MODEL="sentence-transformers/paraphrase-multilingual-MiniLM
 
 | Keys | |
 |---|---|
-| `⌘1` `⌘2` `⌘3` | Today, Mornings, Book |
+| `⌘1` `⌘2` `⌘3` `⌘4` | Today, World, Book, Mornings |
 | `⌘J` | Companion |
+| `Esc` | In World: back to the whole sky, then hide the question |
 | `⌘K` | Find any page, piece or command |
-| `⌘↩` | Finish the page |
+| `⌘↩` | Finish the page, or keep an answer in World |
 | `⌘,` | Settings |
 | `⌘S` `⌘B` `⌘.` | In Book: save a version, show chapters, focus |
 
@@ -78,7 +93,7 @@ Off a Mac, use `Ctrl`.
 
 ## Where your writing lives
 
-Morning pages are in `journal.sqlite3` and each book in `projects/`, both inside the data folder above. A copy of the journal is made in `backups/` on each day you open the app, and the last 14 are kept. Earlier wording of a page is under `⌘K` → **Earlier versions of this page**. Exports go to `~/Downloads` and never replace an existing file. The day turns over at 3 am, so a late night still counts as the evening before.
+Morning pages are in `journal.sqlite3` and each book, with its world, in `projects/`, both inside the data folder above. A copy of the journal and of the open book is made in `backups/` on each day you open the app, and the last 14 of each are kept. `⌘K` → **Export your world** saves everything in it as one readable document. Earlier wording of a page is under `⌘K` → **Earlier versions of this page**. Exports go to `~/Downloads` and never replace an existing file. The day turns over at 3 am, so a late night still counts as the evening before.
 
 ## Tests
 

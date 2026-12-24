@@ -1,4 +1,4 @@
-# Afterimage Companion (v0.5.0) — UI & Engineering Handover
+# Afterimage Companion (v0.6.0) — UI & Engineering Handover
 
 A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
 
@@ -31,14 +31,18 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 ### Frontend File Map
 | File | Responsibility |
 |---|---|
-| `static/index.html` | The shell (`#sky`, `#chrome`), three rooms (`#today`, `#mornings`, `#book`), `#margin` (the companion beside a page) and the dialogs. |
+| `static/index.html` | The shell (`#sky`, `#chrome`), four rooms (`#today`, `#world`, `#book`, `#mornings`), `#margin` (the companion beside a page) and the dialogs. |
 | `static/app.css` | Palette, type, shell, Today, Mornings, dialogs. Two lights: `body[data-light="night"\|"day"]`. |
 | `static/book.css` | The Book room. Its older token names are mapped onto the palette at the top of the file. |
+| `static/world.css` | The World room, its panel, and the dialogs for naming and bringing notes in. |
 | `static/js/main.js` | Rooms, shortcuts, the `⌘K` command list, startup. |
 | `static/js/today.js` | The daily page: saving, drafts, sunrise, caret following, selection bar, finishing, versions. |
-| `static/js/sky.js` | The sky as one WebGL shader. The date seeds its colours, so a day always looks like itself. Also draws the Mornings strips and the saved picture. |
+| `static/js/sky.js` | The sky as one WebGL shader. The date seeds its colours, so a day always looks like itself. Also draws the Mornings strips and the saved picture. `up.tilt` raises the camera from the horizon into World's night, with the Milky Way and the moon. |
+| `static/js/heavens.js` | The writer's stars and constellations on a 2D canvas over that sky: layout, camera, pointing, names, shooting stars. |
+| `static/js/world.js` | World's guide (one question at a time) and side panel. |
+| `static/js/gather.js` | Bringing notes in. |
 | `static/js/paper.js` | A plain textarea plus a hidden twin that measures where characters sit. |
-| `static/js/talk.js` | The conversation with the local model, shared by Today and Book. |
+| `static/js/talk.js` | The conversation with the local model, shared by Today, World and Book, and the state of the model as it wakes. |
 | `static/js/mornings.js`, `palette.js`, `settings.js`, `util.js` | As named. |
 | `static/js/book.js` | The manuscript studio. |
 | `static/fonts/` | Newsreader and Tiro Devanagari Hindi, both under the SIL Open Font License (texts included). |
@@ -47,12 +51,15 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 - **The sun belongs to the writer, the companion is its complement.** Amber (`--sun`) marks the writer's light; blue-green (`--echo`) marks anything the past or the companion says. Keep them apart.
 - **The page is never judged.** No streaks, no red, no scores. A short morning is a dark sky.
 - **Writing clears the room.** `body.writing` fades everything but the words until the pointer moves.
-- **The companion does not write the page.** Its replies are never inserted into the text.
+- **The companion does not write the page.** Its replies are never inserted into the text. Choosing a what-if makes it the question; the answer is still the writer's.
+- **World asks, it does not file.** One question is on screen, always with a way to pass. Knowledge shows as light (a brighter star, a fuller moon), never as a number or a form with empty boxes.
 
 ### Rules worth keeping
 - Never wait on the network before keeping words: `today.js` puts a draft in `localStorage` on every keystroke, then saves after 500 ms.
 - In `book.js`, `flushAutosave` reads the piece id and its text together, and runs before any change of piece. Splitting those loses words.
 - The browser reveals the caret by itself on each key, which cancels native smooth scrolling. `followCaret` drives its own.
+- Star positions are seeded by id, so a constellation keeps its shape between visits. Changing the seeds in `heavens.js` rearranges everyone's sky.
+- Names on the sky are real buttons, and every scrap can be reached from the side panel, so World works without a mouse.
 - Dialogs used by more than one room live outside `<main>`.
 - Keep `"Afterimage Companion"` in `<meta name="description">`, and load nothing from another host. Tests check both.
 
@@ -65,13 +72,17 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 
 | File | Role |
 |---|---|
-| `companion/__init__.py` | Package version (`__version__ = "0.5.0"`). |
+| `companion/__init__.py` | Package version (`__version__ = "0.6.0"`). |
 | `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
 | `companion/journal.py` | Morning pages, earlier wording, conversations, app settings and daily backups in `journal.sqlite3`, apart from every book. |
 | `companion/muse.py` | Afterimages, openings, echoes, the line to keep, and the companion's instructions. |
 | `companion/daily_api.py` | Routes for all of the above, search, model discovery, and writing exports to disk. |
+| `companion/world.py` | One book's world: scraps, figures, links and answers (`world_*` tables in the book's database), names found in the text, and `next_step()`, which picks the one thing to ask now. The questions are in `QUESTIONS`. |
+| `companion/world_api.py` | Routes for World and import, and what the model is asked there. Names from the model are kept only when they are verbatim in the notes. |
+| `companion/gather.py` | Read-only import: Obsidian (only vaults listed in its own config), Apple Notes (JXA through `osascript`), files, paste. |
+| `companion/keeper.py` | Starts and stops the local model with the app. A helper process holds a pipe from the app and undoes only what it did when the pipe closes, so quitting and crashing are covered too. Started from `__main__.py` and `launch_mac.py`, never by `create_app`. |
 | `companion/models.py` | Pydantic request models for FastAPI routes. |
 | `companion/app.py` | FastAPI loopback-only REST server, static mount, `active_llm()` gate, `/api/llm/test`. Refuses any request whose `Host` is not loopback or whose `Origin` is another site. |
 | `companion/multilingual.py` | Unicode NFC tokenization, script detection, RTL dominance, span-preserving sentence splitter (`।`, `۔`), compact Devanagari/Urdu-to-Latin folding. |
@@ -85,7 +96,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/io_formats.py` | Readable Markdown export (`reader` / `chronology`) and lossless JSON export/import preserving IDs, revisions, playlist duplicates/gaps/versions, uncertainty, privacy, dismissed pairs, and preference state. |
 | `companion/evaluation.py` | Generic acceptance evaluator reading external bundle + answer key outside DB, prompts, and indexes. |
 | `companion/mac/` | `launch_mac.py` (`pywebview` → chromeless Chromium app window → browser fallback, `--dry-run`), `build_mac_app.sh` (`.app` bundle builder), `install_mac.command` (one-click macOS installer), `app_icon.svg`. |
-| `companion/tests/` | `test_companion.py` (20: manuscript, launcher, installer) and `test_daily.py` (15: journal, companion, saving, access). |
+| `companion/tests/` | `test_companion.py` (20: manuscript, launcher, installer), `test_daily.py` (15: journal, companion, saving, access) and `test_world.py` (20: World, import, model starting and stopping, using stand-ins). |
 
 ---
 
@@ -103,7 +114,9 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 | Learning & Local LLM | `GET /api/learning/preferences` · `PATCH /api/learning/settings` · `POST /api/llm/test` · `POST /api/learning/compare-wordings` · `POST /api/learning/preferences/{rule_id}/action` |
 | Daily pages | `GET /api/today/{day}` · `GET /api/days` · `PUT /api/days/{day}` · `GET /api/days/{day}/snapshots` · `POST /api/days/{day}/opening\|line\|echo\|to-book` |
 | Talk (NDJSON stream) | `POST\|DELETE /api/days/{day}/talk` · `GET\|POST\|DELETE /api/pieces/{piece_id}/talk` |
-| App | `GET /api/search?q=` · `GET\|PATCH /api/settings` · `GET /api/companion/discover` · `POST /api/companion/connect` · `POST /api/save` · `POST /api/save/picture/{day}` |
+| App | `GET /api/search?q=` · `GET\|PATCH /api/settings` · `GET /api/companion/discover` · `POST /api/companion/connect\|start` · `POST /api/save` · `POST /api/save/picture/{day}` |
+| World | `GET /api/world` · `POST /api/world/next\|stars\|figures\|answers\|scene\|ask\|whatif\|look\|names/dismiss` · `GET\|PATCH /api/world/stars/{id}` · `POST /api/world/stars/{id}/link` · `GET\|PATCH /api/world/figures/{id}` · `GET\|POST\|DELETE /api/world/figures/{id}/talk` (`story` is an id too) |
+| Bringing notes in | `GET /api/gather/sources` · `POST /api/gather/list\|bring` |
 | Export, Import & Undo | `GET /api/export/markdown?order=reader\|chronology` · `GET /api/export/json` · `POST /api/import/json` · `POST /api/undo` |
 
 ---
@@ -127,7 +140,7 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 python3 -m venv companion/.venv
 companion/.venv/bin/pip install -r companion/requirements.txt
 
-# Run all 35 tests
+# Run all 55 tests
 PYTHONPATH=. companion/.venv/bin/python -m unittest discover -s companion/tests -v
 
 # Optional: native macOS Cocoa window & offline embeddings

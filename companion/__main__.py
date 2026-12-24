@@ -23,7 +23,13 @@ def main() -> None:
     print(f"Afterimage Companion listening strictly on http://{DEFAULT_HOST}:{args.port}")
     print(f"Private data directory: {resolved_data}")
     print(f"Active project: {args.project}")
-    uvicorn.run(app, host=DEFAULT_HOST, port=args.port, log_level="warning")
+    ctx = app.state.ctx
+    if ctx.wake_model():
+        print("Waking your local model. It will rest again when Afterimage stops.")
+    try:
+        uvicorn.run(app, host=DEFAULT_HOST, port=args.port, log_level="warning")
+    finally:
+        ctx.keeper.close()
 
 
 if __name__ == "__main__":

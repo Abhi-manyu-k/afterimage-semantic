@@ -7,6 +7,8 @@ from typing import Any
 
 from .config import SCHEMA_VERSION
 from .db import CompanionDB, PIECE_METADATA_FIELDS, utc_now
+from .world import TABLES as WORLD_TABLES
+from .world import World
 
 
 def _format_piece_header_md(piece: dict[str, Any]) -> list[str]:
@@ -150,6 +152,10 @@ def export_lossless_json(db: CompanionDB) -> dict[str, Any]:
         ]
         replies = [dict(r) for r in conn.execute("SELECT * FROM reply_drafts ORDER BY created_at ASC").fetchall()]
 
+    World(db)
+    with db.read() as conn:
+        world = {table: [dict(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY rowid")] for table in WORLD_TABLES}
+
     return {
         "schema_version": SCHEMA_VERSION,
         "exported_at": utc_now(),
@@ -164,6 +170,7 @@ def export_lossless_json(db: CompanionDB) -> dict[str, Any]:
         "connections_log": connections,
         "dismissed_pairs": dismissed_pairs,
         "reply_drafts": replies,
+        "world": world,
     }
 
 
@@ -177,6 +184,7 @@ def import_lossless_json(
         raise ValueError("Invalid bundle: expected JSON object containing 'chapters' and 'pieces'.")
 
     now = utc_now()
+    World(db)
     with db.transaction() as conn:
         if replace_existing:
             for tbl in (
@@ -192,6 +200,7 @@ def import_lossless_json(
                 "pieces",
                 "chapters",
                 "undo_log",
+                *WORLD_TABLES,
             ):
                 conn.execute(f"DELETE FROM {tbl}")
 
@@ -388,6 +397,15 @@ def import_lossless_json(
                                 tr.get("status", "present"),
                             ),
                         )
+
+        for table in WORLD_TABLES:
+            columns = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
+            for row in (payload.get("world") or {}).get(table, []):
+                kept = [c for c in columns if c in row]
+                conn.execute(
+                    f"INSERT OR REPLACE INTO {table}({', '.join(kept)}) VALUES ({', '.join('?' * len(kept))})",
+                    [row[c] for c in kept],
+                )
 
         for ev in payload.get("learning_evidence", []):
             conn.execute(

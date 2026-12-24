@@ -355,6 +355,31 @@ class CompanionDB:
                 dest_conn.close()
         return dest
 
+    def daily_backup(self, keep: int = 14) -> Path | None:
+        """One copy of this book per day it is opened, once it holds anything."""
+        with self.read() as conn:
+            if not any(conn.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone() for t in ("pieces", "world_stars", "world_figures")):
+                return None
+        folder = self.data_dir / "backups"
+        dest = folder / f"book_{self.project_name}_{datetime.now():%Y-%m-%d}.sqlite3"
+        if dest.exists():
+            return dest
+        folder.mkdir(parents=True, exist_ok=True)
+        partial = dest.with_suffix(".partial")
+        partial.unlink(missing_ok=True)
+        with self.read() as conn:
+            target = sqlite3.connect(str(partial))
+            try:
+                conn.backup(target)
+            finally:
+                target.close()
+        os.chmod(partial, 0o600)
+        partial.replace(dest)
+        dated = "[0-9]" * 4 + "-" + "[0-9]" * 2 + "-" + "[0-9]" * 2
+        for stale in sorted(folder.glob(f"book_{self.project_name}_{dated}.sqlite3"))[:-keep]:
+            stale.unlink()
+        return dest
+
     def get_settings(self) -> dict[str, Any]:
         with self.read() as conn:
             rows = conn.execute("SELECT key, value_json FROM project_settings").fetchall()

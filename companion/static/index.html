@@ -10,6 +10,7 @@
   <link rel="preload" href="/static/fonts/newsreader-latin-opsz-italic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/static/app.css" />
   <link rel="stylesheet" href="/static/book.css" />
+  <link rel="stylesheet" href="/static/world.css" />
 </head>
 <body data-room="today" data-light="night">
   <canvas id="sky" aria-hidden="true"></canvas>
@@ -18,8 +19,9 @@
     <div class="pywebview-drag-region" id="drag"></div>
     <nav id="rooms" aria-label="Rooms">
       <a href="#today" data-room="today">Today</a>
-      <a href="#mornings" data-room="mornings">Mornings</a>
+      <a href="#world" data-room="world">World</a>
       <a href="#book" data-room="book">Book</a>
+      <a href="#mornings" data-room="mornings">Mornings</a>
     </nav>
     <div id="tools">
       <button id="btn-companion" class="icon" type="button" aria-expanded="false" aria-label="Companion">
@@ -49,6 +51,7 @@
               <span class="afterimage-more">
                 <button id="afterimage-another" type="button">Another line</button>
                 <button id="afterimage-ask" type="button">Ask me something</button>
+                <button id="afterimage-bring" class="hidden" type="button">I have notes already</button>
               </span>
             </div>
           </div>
@@ -59,6 +62,7 @@
       <div id="select-bar" class="hidden" role="toolbar" aria-label="Selected text">
         <button id="select-keep" type="button">Keep this line</button>
         <button id="select-ask" type="button">Ask about it</button>
+        <button id="select-star" type="button">Make it a star</button>
         <button id="select-book" type="button">Copy to book</button>
       </div>
 
@@ -93,6 +97,48 @@
           <button id="postcard-save" class="button primary" type="button">Save as a picture</button>
         </div>
       </div>
+    </section>
+
+    <section id="world" class="room unlit" aria-label="World">
+      <canvas id="heavens" aria-hidden="true"></canvas>
+      <nav id="world-names" aria-label="Who and what is in your world"></nav>
+      <p id="world-reading" role="status"></p>
+      <div id="world-tip" class="hidden" aria-hidden="true"></div>
+
+      <div id="guide" aria-live="polite">
+        <button id="guide-hide" type="button">Just look</button>
+        <h1 id="guide-ask" dir="auto"></h1>
+        <p id="guide-quote"></p>
+        <p id="guide-why"></p>
+        <div id="guide-field"><textarea id="guide-text" rows="1" aria-labelledby="guide-ask" spellcheck="false" autocomplete="off"></textarea></div>
+        <div id="guide-ideas"></div>
+        <div id="guide-actions"></div>
+      </div>
+      <button id="guide-show" type="button">Ask me something</button>
+
+      <div id="world-tools">
+        <button id="world-bring" type="button">Bring in notes</button>
+        <button id="world-name" type="button">Name someone or somewhere</button>
+      </div>
+
+      <aside id="world-side" aria-label="What you know" data-tab="know" inert>
+        <button id="side-close" class="icon" type="button" aria-label="Back to the whole sky"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+        <div id="side-figure" class="hidden">
+          <header class="side-head"><p id="side-kind" class="side-label"></p><h2 id="side-name" dir="auto"></h2><p id="side-aka" dir="auto"></p></header>
+          <div id="side-tabs" role="tablist"><button type="button" role="tab" value="know" aria-selected="true">What you know</button><button type="button" role="tab" value="talk" aria-selected="false">Think out loud</button></div>
+          <div id="side-know"></div>
+          <div id="side-talk"></div>
+          <footer id="side-foot" class="side-foot">
+            <button id="side-scene" class="button" type="button">Write a scene</button>
+            <span id="side-more"><button id="side-rename" type="button">Rename</button><button id="side-also" type="button">Also called…</button><button id="side-gone" type="button">Let go</button></span>
+          </footer>
+        </div>
+        <div id="side-star" class="hidden">
+          <header class="side-head"><p id="star-source" class="side-label"></p><h2 id="star-title" dir="auto"></h2></header>
+          <div id="star-scroll"><div id="star-body"></div><h3>Who or what is this about?</h3><div id="star-about"></div></div>
+          <footer class="side-foot"><button id="star-scene" class="button" type="button">Open as a page in the book</button><button id="star-remove" type="button">Remove</button></footer>
+        </div>
+      </aside>
     </section>
 
     <section id="mornings" class="room" aria-label="Mornings">
@@ -174,6 +220,7 @@
         <h1>A book begins with one page.</h1>
         <p class="empty-sub">Start here, or select a passage on any morning page and copy it over.</p>
         <button id="btn-start-chapter" class="button primary" type="button">Start chapter one</button>
+        <button id="btn-to-world" class="button" type="button">Find out who it's about</button>
       </div>
 
       <article id="piece-editor-wrap" class="piece-editor-wrap hidden">
@@ -406,6 +453,7 @@
         <button id="model-look" class="button" type="button">Look for local models</button>
         <button id="model-off" class="button hidden" type="button">Turn companion off</button>
       </div>
+      <div id="model-with-app" class="set-row hidden"><span>Start and stop the model with Afterimage</span><div class="choice" data-setting="llm_with_app"><button type="button" value="true">Yes</button><button type="button" value="false">No</button></div></div>
       <details>
         <summary>Use another address</summary>
         <form id="model-manual">
@@ -428,6 +476,23 @@
       <p><code id="data-dir"></code></p>
       <div class="set-buttons"><button id="settings-export" class="button" type="button">Export all morning pages</button></div>
     </section>
+  </dialog>
+
+  <dialog id="gather" aria-label="Bring in what you've written" data-kind="haze">
+    <header><h2>Bring in what you've written</h2><button id="gather-close" class="icon" type="button" aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></header>
+    <div id="gather-main"><div id="gather-sources"></div><div id="gather-body"></div></div>
+    <footer id="gather-foot" class="hidden">
+      <label><input id="gather-split" type="checkbox" checked /> Make a star of each part between lines (---) or headings</label>
+      <button id="gather-bring" class="button primary" type="button">Bring in</button>
+    </footer>
+  </dialog>
+
+  <dialog id="name-dialog">
+    <form method="dialog">
+      <label for="name-input">Who or what have you found?</label>
+      <input id="name-input" type="text" dir="auto" autocomplete="off" required placeholder="A name, or what you call them" />
+      <div id="name-kinds"><button class="button" value="person">Person</button><button class="button" value="place">Place</button><button class="button" value="thing">Thing</button><button class="button" value="law">Way of this world</button></div>
+    </form>
   </dialog>
 
   <dialog id="ask-dialog">
