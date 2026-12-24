@@ -59,6 +59,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_scope ON messages(scope, id);
 DEFAULT_SETTINGS: dict[str, Any] = {
     "goal": 250,
     "light": "sunrise",  # sunrise | day | night
+    "horizon": "city",  # city | hills
     "face": "serif",  # serif | sans | mono
     "size": 21,
     "llm_enabled": False,

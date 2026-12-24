@@ -1,4 +1,5 @@
 // Today: a page before dawn. Writing raises the sun.
+import { startLetter } from "./letters.js";
 import { Paper } from "./paper.js";
 import { Talk, talks } from "./talk.js";
 import { $, api, attempt, countWords, esc, longDate, send, showToast, todayDate, words, unsaved } from "./util.js";
@@ -8,6 +9,7 @@ let settings = { goal: 250, light: "sunrise" };
 let day = null; // the page on screen, as last saved
 let lines = []; // earlier lines of the writer's own
 let lineAt = 0;
+let letters = false; // the book is written in letters
 let openingSkip = 0;
 let paper, talk;
 let saving = null;
@@ -158,7 +160,7 @@ function showLine({ fresh = true } = {}) {
   const el = $("afterimage-line");
   el.textContent = line.line;
   $("afterimage-source").textContent = line.label;
-  $("afterimage-source").disabled = !line.date && !line.owner;
+  $("afterimage-source").disabled = !line.date && !line.owner && line.kind !== "letter";
   $("afterimage-another").classList.toggle("hidden", lines.length < 2);
   if (fresh) {
     el.classList.remove("appearing");
@@ -200,6 +202,8 @@ export async function openDay(date) {
   lineAt = 0;
   openingSkip = 0;
   $("afterimage-bring").classList.toggle("hidden", !got.first_time);
+  letters = got.letters;
+  $("select-book").textContent = letters ? "Make it a letter" : "Copy to book";
   $("afterimage").classList.toggle("hidden", !isToday && Boolean(body.trim()));
   showLine();
   sky.setDate(date);
@@ -251,6 +255,7 @@ async function selectionToStar() {
 async function selectionToBook() {
   const { text } = paper.selection;
   hideBar();
+  if (letters) return startLetter({ body: text.trim() });
   const sent = await attempt(() => send("POST", `/api/days/${day.date}/to-book`, { text }));
   if (sent) showToast(`Copied to ${sent.chapter}`, { label: "Open", run: () => goTo("book", sent.piece_id) });
 }
@@ -419,7 +424,7 @@ export function initToday(deps) {
   $("select-book").onclick = selectionToBook;
   $("afterimage-another").onclick = () => { lineAt = (lineAt + 1) % lines.length; showLine(); focusPage(); };
   $("afterimage-ask").onclick = askOpening;
-  $("afterimage-source").onclick = () => (lines[lineAt].owner ? goTo("world", lines[lineAt].owner) : goTo("today", lines[lineAt].date));
+  $("afterimage-source").onclick = () => (lines[lineAt].kind === "letter" ? goTo("letters", "loose") : lines[lineAt].owner ? goTo("world", lines[lineAt].owner) : goTo("today", lines[lineAt].date));
   $("afterimage-bring").onclick = () => goTo("world", "gather");
   $("page-back").onclick = () => goTo("today", todayDate());
   $("margin-close").onclick = () => setMargin(false);

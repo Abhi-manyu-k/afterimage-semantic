@@ -1,8 +1,9 @@
 import { bookKey, initBook, saveBook, setCompanionVisible, setFocusMode, showBook, toggleCompanion } from "./book.js";
+import { foldLetter, initLetters, leaveLetters, lettersKey, saveLetter, showLetters, talkInLetters } from "./letters.js";
 import { initMornings, showMornings } from "./mornings.js";
 import { initPalette, openPalette } from "./palette.js";
 import { applyType, initSettings, openSettings } from "./settings.js";
-import { LiveSky } from "./sky.js";
+import { LiveSky, setPlace } from "./sky.js";
 import { refreshModel } from "./talk.js";
 import { closeSide, hideGuide, initWorld, leaveWorld, saveKnown, showWorld, talkInWorld } from "./world.js";
 import { openGather } from "./gather.js";
@@ -15,9 +16,9 @@ const dark = matchMedia("(prefers-color-scheme: dark)");
 let light = "sunrise";
 const room = () => document.body.dataset.room;
 
-/** Mornings and Book follow the chosen light, or the Mac's own appearance. World is always night. */
+/** Mornings and Book follow the chosen light, or the Mac's own appearance. World and Letters are always night. */
 function roomLight() {
-  if (room() === "world") document.body.dataset.light = "night";
+  if (room() === "world" || room() === "letters") document.body.dataset.light = "night";
   else if (room() !== "today") document.body.dataset.light = light === "sunrise" ? (dark.matches ? "night" : "day") : light;
 }
 
@@ -25,27 +26,33 @@ async function goTo(name, id) {
   if (room() === "today") { await save(); setMargin(false); }
   if (room() === "book") { await saveBook(); setCompanionVisible(false); setFocusMode(false); }
   if (room() === "world" && name !== "world") await leaveWorld();
+  if (room() === "letters") await leaveLetters();
   document.body.dataset.room = name;
   document.body.classList.remove("writing", "closing");
   document.querySelectorAll("#rooms a").forEach((a) => (a.dataset.room === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   history.replaceState(null, "", `#${name}`);
-  sky.show(name === "today" || name === "world");
+  sky.show(["today", "world", "letters"].includes(name));
   sky.lookUp(name === "world");
   roomLight();
   if (name === "today") { await openDay(id || (room() === "today" && currentDate()) || todayDate()); focusPage(); }
   if (name === "world") await showWorld(id);
   if (name === "mornings") await showMornings();
+  if (name === "letters") await showLetters(id);
   if (name === "book") await showBook(id);
 }
 const go = (name, id) => attempt(() => goTo(name, id));
-const companion = () => (room() === "book" ? toggleCompanion() : room() === "world" ? talkInWorld() : room() === "today" ? toggleMargin() : go("today").then(() => setMargin(true)));
+const companion = () => (room() === "book" ? toggleCompanion() : room() === "world" ? talkInWorld() : room() === "letters" ? talkInLetters() : room() === "today" ? toggleMargin() : go("today").then(() => setMargin(true)));
 
 const commands = [
   { label: "Today", keys: "⌘1", also: "write page", run: () => go("today", todayDate()) },
   { label: "World", keys: "⌘2", also: "characters people places sky stars constellations worldbuilding ideas", run: () => go("world") },
-  { label: "Book", keys: "⌘3", also: "manuscript chapters novel", run: () => go("book") },
-  { label: "Mornings", keys: "⌘4", also: "calendar year past pages", run: () => go("mornings") },
+  { label: "Letters", keys: "⌘3", also: "write emails postcards playlists notes loose order arrange", run: () => go("letters") },
+  { label: "Book", keys: "⌘4", also: "manuscript chapters novel", run: () => go("book") },
+  { label: "Mornings", keys: "⌘5", also: "calendar year past pages", run: () => go("mornings") },
   { label: "Talk with your companion", keys: "⌘J", also: "ai ask question model", run: companion },
+  { label: "Write a loose letter", also: "new start", run: () => go("letters", "new") },
+  { label: "Put your letters in order", also: "arrange sort thread", run: () => go("letters", "order") },
+  { label: "Read your letters through", also: "book reader preview", run: () => go("letters", "read") },
   { label: "Bring in notes", also: "import obsidian apple notes files paste excerpts", run: () => (room() === "world" ? openGather() : go("world", "gather")) },
   { label: "Your story so far", also: "plot moon theme what is it about", run: () => go("world", "story") },
   { label: "Finish the page", keys: "⌘↩", also: "close done", when: () => room() === "today" && $("page-text").value.trim(), run: closePage },
@@ -61,13 +68,15 @@ document.addEventListener("keydown", (e) => {
     const key = e.key.toLowerCase();
     if (key === "k" && !e.shiftKey) { e.preventDefault(); if (!typing || typing.id === "palette") openPalette(); return; }
     if (typing) return;
-    const action = { 1: commands[0].run, 2: commands[1].run, 3: commands[2].run, 4: commands[3].run, j: companion, "\\": companion, ",": openSettings }[key];
+    const action = { 1: commands[0].run, 2: commands[1].run, 3: commands[2].run, 4: commands[3].run, 5: commands[4].run, j: companion, "\\": companion, ",": openSettings }[key];
     if (action) { e.preventDefault(); action(); return; }
     if (key === "enter" && room() === "today") { e.preventDefault(); closePage(); return; }
-    if (key === "s" && room() !== "book") { e.preventDefault(); attempt(() => save()).then(() => showToast("Saved. It always is.")); return; }
+    if (key === "enter" && room() === "letters") { e.preventDefault(); foldLetter(); return; }
+    if (key === "s" && room() !== "book") { e.preventDefault(); attempt(() => (room() === "letters" ? saveLetter() : save())).then(() => showToast("Saved. It always is.")); return; }
   }
   if (typing) return;
   if (room() === "book" && bookKey(e)) { e.preventDefault(); return; }
+  if (room() === "letters" && lettersKey(e)) { e.preventDefault(); return; }
   if (e.key === "Escape" && room() === "world" && !closeSide()) hideGuide();
   if (e.key === "Escape" && room() === "today") {
     if (!$("revisions-drawer").classList.contains("hidden")) $("revisions-drawer").classList.add("hidden");
@@ -79,7 +88,7 @@ document.addEventListener("keydown", (e) => {
 
 addEventListener("unhandledrejection", (e) => { e.preventDefault(); showToast(e.reason?.message || "Something went wrong."); });
 
-window.afterimageLeave = () => Promise.allSettled([save(), saveBook(), saveKnown()]);
+window.afterimageLeave = () => Promise.allSettled([save(), saveBook(), saveKnown(), saveLetter()]);
 
 document.querySelectorAll("[data-keys]").forEach((el) => (el.textContent = keyName(el.dataset.keys)));
 for (const [id, title] of [["btn-companion", "Companion ⌘J"], ["btn-palette", "Find anything ⌘K"], ["btn-settings", "Settings ⌘,"], ["btn-checkpoint", "Save a version ⌘S"], ["btn-focus-mode", "Focus ⌘."], ["btn-toggle-sidebar", "Chapters ⌘B"]]) $(id).title = keyName(title);
@@ -92,6 +101,7 @@ dark.addEventListener("change", roomLight);
 initToday({ sky, openSettings, goTo: go });
 initMornings({ goTo: go });
 initWorld({ sky, openSettings, goTo: go });
+initLetters({ sky, openSettings, goTo: go });
 initBook({ openSettings, goTo: go });
 initSettings();
 initPalette({ list: commands, goTo });
@@ -99,12 +109,16 @@ initPalette({ list: commands, goTo });
 await attempt(async () => {
   const { settings } = await api("/api/settings");
   light = settings.light;
+  setPlace(settings.horizon);
   applyType(settings);
   useSettings(settings);
-  await goTo(["world", "mornings", "book"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today");
+  await goTo(["world", "letters", "mornings", "book"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today");
 });
 document.body.classList.add("ready");
 attempt(refreshModel);
 document.querySelector('[data-setting="light"]').addEventListener("click", (e) => {
   if (e.target.value) { light = e.target.value; setTimeout(roomLight, 60); }
+});
+document.querySelector('[data-setting="horizon"]').addEventListener("click", (e) => {
+  if (e.target.value) { setPlace(e.target.value); sky.wake(); }
 });

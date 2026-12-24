@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from . import keeper, muse
 from .io_formats import export_lossless_json, export_readable_markdown
 from .journal import parse_day
+from .letters import Letters
 from .llm import chat_models, discover_servers
 from .world import World
 
@@ -44,6 +45,7 @@ class SkipRequest(BaseModel):
 class AppSettingsUpdate(BaseModel):
     goal: int | None = Field(default=None, ge=10, le=20000)
     light: Literal["sunrise", "day", "night"] | None = None
+    horizon: Literal["city", "hills"] | None = None
     face: Literal["serif", "sans", "mono"] | None = None
     size: int | None = Field(default=None, ge=15, le=34)
     llm_with_app: bool | None = None
@@ -130,8 +132,13 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         if step["kind"] == "question":
             # One open question about the book waits among the writer's own lines.
             lines.insert(min(2, len(lines)), {"kind": "world", "date": "", "line": step["question"], "label": f"Still open about {step['about']}", "owner": step["owner"]})
+        letters = Letters(ctx.db)
+        spark = letters.next_spark()
+        if spark:
+            lines.insert(min(1, len(lines)), {"kind": "letter", "date": "", "line": spark["line"], "label": f"A letter {spark['from']} could write"})
         return {
             "day": journal.get_day(day),
+            "letters": letters.ready(),
             "afterimages": lines,
             "first_time": step["kind"] == "gather" and not journal.list_days(),
             "opening": muse.opening(journal, day),

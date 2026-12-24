@@ -253,6 +253,8 @@ PIECE_METADATA_FIELDS = (
     "is_active",
 )
 
+LOOSE_ORDER = 1_000_000
+
 DEFAULT_SETTINGS: dict[str, Any] = {
     "personalization_enabled": True,
     "contrast_rate": 0.2,
@@ -448,7 +450,8 @@ class CompanionDB:
         now = utc_now()
         with self.transaction() as conn:
             if reader_order is None:
-                mx = conn.execute("SELECT COALESCE(MAX(reader_order), -1) FROM chapters").fetchone()[0]
+                # Loose pages always stay last; new chapters go before them.
+                mx = conn.execute("SELECT COALESCE(MAX(reader_order), -1) FROM chapters WHERE reader_order < ?", (LOOSE_ORDER,)).fetchone()[0]
                 reader_order = int(mx) + 1
             conn.execute(
                 """
@@ -546,10 +549,11 @@ class CompanionDB:
             rows = conn.execute(
                 """
                 SELECT * FROM playlist_tracks
-                WHERE piece_id=? AND playlist_version=?
+                WHERE piece_id=? AND playlist_version=? AND revision_id=(
+                    SELECT revision_id FROM playlist_tracks WHERE piece_id=? AND playlist_version=? ORDER BY rowid DESC LIMIT 1)
                 ORDER BY position ASC, rowid ASC
                 """,
-                (piece_id, playlist_version),
+                (piece_id, playlist_version, piece_id, playlist_version),
             ).fetchall()
         else:
             rows = conn.execute(
@@ -1078,6 +1082,25 @@ class CompanionDB:
             cols = ", ".join(f"{k}=?" for k in allowed_meta)
             conn.execute(f"UPDATE pieces SET {cols} WHERE piece_id=?", [*allowed_meta.values(), piece_id])
         return self.get_piece(piece_id, include_tracks=True)  # type: ignore[return-value]
+
+    def save_tracks(self, piece_id: str, tracks: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Quietly keep the playlist as it stands. Once someone has heard a version, changes become the next one."""
+        piece = self.get_piece(piece_id, include_tracks=False)
+        if piece is None:
+            return None
+        version = int(piece["current_playlist_version"])
+        if piece["recipient_heard_version"] is not None and int(piece["recipient_heard_version"]) >= version:
+            return self.update_playlist(piece_id, tracks)["piece"]
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM playlist_tracks WHERE piece_id=? AND playlist_version=?", (piece_id, version))
+            conn.executemany(
+                "INSERT INTO playlist_tracks(track_entry_id, piece_id, revision_id, playlist_version, position, title, artist, annotation, status) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(new_id("trk"), piece_id, piece["current_revision_id"], version, i + 1, t["title"], t.get("artist") or "",
+                  t.get("annotation") or "", t.get("status") or "present") for i, t in enumerate(tracks)],
+            )
+            conn.execute("UPDATE pieces SET updated_at=? WHERE piece_id=?", (utc_now(), piece_id))
+        return self.get_piece(piece_id)
 
     def soft_delete_piece(self, piece_id: str) -> dict[str, Any] | None:
         now = utc_now()

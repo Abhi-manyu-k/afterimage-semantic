@@ -7,6 +7,8 @@ from typing import Any
 
 from .config import SCHEMA_VERSION
 from .db import CompanionDB, PIECE_METADATA_FIELDS, utc_now
+from .letters import TABLES as LETTER_TABLES
+from .letters import Letters
 from .world import TABLES as WORLD_TABLES
 from .world import World
 
@@ -153,8 +155,12 @@ def export_lossless_json(db: CompanionDB) -> dict[str, Any]:
         replies = [dict(r) for r in conn.execute("SELECT * FROM reply_drafts ORDER BY created_at ASC").fetchall()]
 
     World(db)
+    Letters(db)
     with db.read() as conn:
-        world = {table: [dict(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY rowid")] for table in WORLD_TABLES}
+        world, letters = (
+            {table: [dict(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY rowid")] for table in tables}
+            for tables in (WORLD_TABLES, LETTER_TABLES)
+        )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -171,6 +177,7 @@ def export_lossless_json(db: CompanionDB) -> dict[str, Any]:
         "dismissed_pairs": dismissed_pairs,
         "reply_drafts": replies,
         "world": world,
+        "letters": letters,
     }
 
 
@@ -185,6 +192,7 @@ def import_lossless_json(
 
     now = utc_now()
     World(db)
+    Letters(db)
     with db.transaction() as conn:
         if replace_existing:
             for tbl in (
@@ -201,6 +209,7 @@ def import_lossless_json(
                 "chapters",
                 "undo_log",
                 *WORLD_TABLES,
+                *LETTER_TABLES,
             ):
                 conn.execute(f"DELETE FROM {tbl}")
 
@@ -398,9 +407,9 @@ def import_lossless_json(
                             ),
                         )
 
-        for table in WORLD_TABLES:
+        for part, table in [("world", t) for t in WORLD_TABLES] + [("letters", t) for t in LETTER_TABLES]:
             columns = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
-            for row in (payload.get("world") or {}).get(table, []):
+            for row in (payload.get(part) or {}).get(table, []):
                 kept = [c for c in columns if c in row]
                 conn.execute(
                     f"INSERT OR REPLACE INTO {table}({', '.join(kept)}) VALUES ({', '.join('?' * len(kept))})",

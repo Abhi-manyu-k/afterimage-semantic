@@ -2,6 +2,7 @@
 import { openGather, initGather } from "./gather.js";
 import { Heavens } from "./heavens.js";
 import { Talk, talks } from "./talk.js";
+import { startLetter } from "./letters.js";
 import { $, api, askText, attempt, esc, send, showToast, todayDate, unsaved } from "./util.js";
 
 const KIND = { person: "Person", place: "Place", thing: "Thing", law: "Way of this world" };
@@ -124,7 +125,7 @@ const TELL = {
   scene: (s) => ({
     ask: s.question, quote: s.want ? `What they want: ${s.want}` : "",
     why: "You don't need the rest of the book to write one scene. The rest often comes from writing it.",
-    actions: [button("Open a page for it", () => writeScene(s.question), "primary"), button("Not yet", skip, "plain")],
+    actions: [button(world.letters ? "Write it as a letter" : "Open a page for it", () => writeScene(s.question), "primary"), button("Not yet", skip, "plain")],
   }),
   rest: (s) => ({
     ask: s.about ? "That's all I'd ask about this one for now." : "That's enough for one night.",
@@ -246,6 +247,7 @@ function nameSomething(starId = "") {
 }
 
 async function writeScene(prompt = "", { title = "", body = "" } = {}) {
+  if (world.letters) return startLetter({ body }, prompt);
   const made = await attempt(() => send("POST", "/api/world/scene", { title, body }));
   if (!made) return;
   if (prompt) sessionStorage.setItem(`afterimage.prompt.${made.piece_id}`, prompt);
@@ -416,6 +418,7 @@ export async function openStar(id) {
     return b;
   }), Object.assign(document.createElement("button"), { type: "button", className: "add", textContent: "Someone new…", onclick: () => nameSomething(id) }));
   $("star-scene").onclick = () => writeScene("", { title: star.title, body: star.body });
+  $("star-scene").textContent = world.letters ? "Make it a letter" : "Open as a page in the book";
   $("star-remove").onclick = () => attempt(() => removeStar(id));
 }
 

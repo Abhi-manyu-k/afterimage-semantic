@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import gather, muse
+from .letters import Letters
 from .llm import LocalLLMClient
 from .world import QUESTIONS, STORY, World, mentions
 
@@ -173,7 +174,7 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.get("/api/world")
     def state() -> dict[str, Any]:
-        return world().state()
+        return {**world().state(), "letters": Letters(ctx.db).ready()}
 
     @app.post("/api/world/next")
     def next_step(req: NextRequest) -> dict[str, Any]:

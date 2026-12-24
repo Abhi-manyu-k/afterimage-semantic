@@ -1,9 +1,13 @@
 // The sky. Each date has its own: palette, clouds, and land are all drawn from the date itself,
 // so a morning always looks the same when you return to it.
 //
+// By default an old city stands on the horizon. Other people may prefer the hills and sea that are under it.
+//
 // Looking up (`tilt` 1) turns the same sky into the night over World, with its Milky Way and moon.
 //
 // `light` runs 0 (before dawn) → 1 (first glow, still dark enough for pale text) → 2 (day).
+
+import { HIGH, WIDE, build } from "./city.js";
 
 const PALETTES = [
   // dawn: zenith, middle, low, glow · day: zenith, middle, low · land
@@ -21,8 +25,9 @@ const VERTEX = "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0);
 
 const FRAGMENT = `
 precision highp float;
-uniform vec2 uSize; uniform vec2 uOrigin; uniform float uSeed, uLight, uTime, uLand, uClouds, uSunX, uDetail, uTilt, uMoon, uZoom;
+uniform vec2 uSize; uniform vec2 uOrigin; uniform float uSeed, uLight, uTime, uLand, uClouds, uSunX, uDetail, uTilt, uMoon, uZoom, uCity;
 uniform vec2 uPan, uMoonAt;
+uniform sampler2D uTown;
 uniform vec3 uDawn0, uDawn1, uDawn2, uDawn3, uDay0, uDay1, uDay2, uLandColor;
 
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -34,6 +39,12 @@ float fbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a
 float ridge(float x, float n) {
   float s = uSeed * 91.0 + n * 37.0;
   return noise(vec2(x * (1.1 + n * 0.55) + s, s)) * 0.62 + noise(vec2(x * (3.1 + n) + s, 3.0)) * 0.26 + noise(vec2(x * 9.0 + s, 9.0)) * 0.08 + noise(vec2(x * 28.0 + s, 5.0)) * 0.025;
+}
+
+// How much of a row of buildings covers this point. size is its height, in screen heights.
+vec4 town(float x, float y, float size, float shift) {
+  if (y > size) return vec4(0.0);
+  return texture2D(uTown, vec2(x / (size * 8.0) + shift, 1.0 - max(y, 0.004) / size));
 }
 
 vec3 sky(vec2 uv, float aspect, float horizon, vec2 sun, out float glow) {
@@ -143,7 +154,22 @@ void main() {
   c = mix(c, mix(vec3(1.0, 0.74, 0.42), vec3(1.0, 0.985, 0.93), day), disc * smoothstep(0.55, 1.0, uLight));
 
   vec3 far = sky(vec2(uv.x, horizon + 0.012), aspect, horizon, sun, glow);
-  if (uLand < 0.5) {
+  float foot = uv.y - horizon + 0.17;
+  float dusk = 1.0 - max(dawn, day);
+  if (uCity > 0.5 && uLand < 0.5) {
+    // Three rows of city. The nearest is the roofs around you.
+    vec3 ink = mix(mix(vec3(0.0020, 0.0030, 0.0078), uDawn1 * 0.085, dawn), uLandColor * 0.52, day);
+    float a = town(x, foot - 0.120, 0.150, uSeed).r;
+    c = mix(c, mix(mix(far, ink, 0.40 + dusk * 0.20), far, smoothstep(0.06, 0.0, foot - 0.120) * 0.45), a);
+    a = town(x, foot - 0.060, 0.190, uSeed * 3.7).g;
+    c = mix(c, mix(mix(far, ink, 0.62 + dusk * 0.18), far, smoothstep(0.075, 0.0, foot - 0.060) * 0.36), a);
+    vec4 roofs = town(x, foot, 0.262, uSeed * 7.3);
+    c = mix(c, mix(far, ink, 0.885 + dusk * 0.075), roofs.b);
+    // Lamps go out one by one as it gets light.
+    float awake = smoothstep(0.0, 0.09, roofs.a - 0.22 - uLight * 0.95);
+    float glowing = town(x, foot + 0.002, 0.262, uSeed * 7.3).a;
+    c += vec3(1.0, 0.50, 0.16) * awake * roofs.b * 0.34 * (0.75 + 0.25 * glowing) * (0.94 + 0.06 * sin(uTime * 0.7 + x * 40.0));
+  } else if (uLand < 0.5) {
     // Hills, each nearer ridge holding less of the sky.
     for (int i = 0; i < 4; i++) {
       float n = float(i);
@@ -166,10 +192,23 @@ void main() {
       water = water * mix(0.55, 0.90, day) + mix(uDawn3, vec3(1.0, 0.97, 0.88), day) * glint * 0.55 * dawn;
       c = mix(water, c, smoothstep(0.002, 0.0, level - uv.y));
     }
+    if (uCity > 0.5) {
+      // The same city from across the river.
+      float a = town(x, uv.y - level, 0.178, uSeed).r;
+      vec3 ink = mix(mix(vec3(0.0020, 0.0030, 0.0078), uDawn1 * 0.10, dawn), uLandColor * 0.6, day);
+      vec3 stone = mix(mix(far, ink, 0.50 + dusk * 0.2), far, smoothstep(0.045, 0.0, uv.y - level) * 0.4);
+      c = mix(c, stone, a * step(level, uv.y));
+      if (uv.y < level) {
+        float depth = (level - uv.y) / level;
+        float sway = (noise(vec2(x * 30.0, depth * 60.0 - uTime * 0.25)) - 0.5) * (0.004 + depth * 0.03);
+        c = mix(c, stone * 0.92, town(x + sway, (level - uv.y) * 1.15, 0.178, uSeed).r * 0.42 * (1.0 - depth * 0.7));
+      }
+    } else {
     // One low headland keeps the horizon from being a ruler line.
     float cape = horizon - 0.005 + max(0.0, ridge(x * 0.7, 1.0) - 0.42) * 0.17;
     vec3 rock = mix(far, mix(mix(vec3(0.002, 0.003, 0.008), uDawn1 * 0.12, dawn), uLandColor * 0.7, day), 0.72);
     c = mix(c, rock, step(level, uv.y) * smoothstep(0.0016, -0.0016, uv.y - cape));
+    }
   }
 
   c = pow(max(c, 0.0), vec3(1.0 / 2.2));
@@ -206,9 +245,14 @@ export function skyFor(date) {
   };
 }
 
+let place = "city";
+/** What stands on the horizon: "city", or "hills" (and, some mornings, the sea). */
+export function setPlace(name) { place = name === "hills" ? "hills" : "city"; }
+
 /** Where the camera looks when it isn't looking up. */
 const LEVEL = { tilt: 0, moon: 0, zoom: 1, x: 0, y: 0, moonX: 0.15, moonY: 0.74 };
 
+let drawn;
 export class SkyPainter {
   constructor(canvas) {
     this.canvas = canvas;
@@ -234,17 +278,33 @@ export class SkyPainter {
     gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
     this.at = (name) => (this.cache[name] ??= gl.getUniformLocation(program, name));
     this.cache = {};
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     this.gl = gl;
   }
 
+  /** The city is only drawn once, and only if someone wants to see it. */
+  raise() {
+    if (this.raised) return;
+    this.raised = true;
+    const gl = this.gl;
+    drawn ??= build();
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, WIDE, HIGH, 0, gl.RGBA, gl.UNSIGNED_BYTE, drawn);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
   /** Paint one sky into a rectangle measured in canvas pixels. */
-  paint(sky, light, { x = 0, y = 0, w = this.canvas.width, h = this.canvas.height, time = 0, detail = 1, up = LEVEL } = {}) {
+  paint(sky, light, { x = 0, y = 0, w = this.canvas.width, h = this.canvas.height, time = 0, detail = 1, up = LEVEL, city = place === "city" } = {}) {
     const gl = this.gl;
     if (!gl) return false;
+    if (city) this.raise();
     gl.viewport(x, y, w, h);
     gl.uniform2f(this.at("uSize"), w, h);
     gl.uniform2f(this.at("uOrigin"), x, y);
-    const numbers = { uSeed: sky.seed, uLight: light, uTime: time, uLand: sky.land, uClouds: sky.clouds, uSunX: sky.sunX, uDetail: detail, uTilt: up.tilt, uMoon: up.moon, uZoom: up.zoom };
+    const numbers = { uSeed: sky.seed, uLight: light, uTime: time, uLand: sky.land, uClouds: sky.clouds, uSunX: sky.sunX, uDetail: detail, uTilt: up.tilt, uMoon: up.moon, uZoom: up.zoom, uCity: city ? 1 : 0 };
     for (const [name, value] of Object.entries(numbers)) gl.uniform1f(this.at(name), value);
     gl.uniform2f(this.at("uPan"), up.x, up.y);
     gl.uniform2f(this.at("uMoonAt"), up.moonX, up.moonY);
@@ -261,6 +321,20 @@ export function gradientFor(sky, light) {
   const { dawn, day } = sky.palette;
   if (light > 1.5) return `linear-gradient(${day[0]}, ${day[1]} 60%, ${day[2]})`;
   return light < 0.3 ? "linear-gradient(#080c18, #111830)" : `linear-gradient(${dawn[0]} 45%, ${dawn[1]} 78%, ${dawn[2]})`;
+}
+
+let painter;
+/** A small painted sky for a stamp or a record sleeve. The same words always give the same one. */
+export function picture(canvas, words) {
+  const number = Math.floor(seeded(words)() * 3000);
+  const sky = skyFor(new Date(Date.UTC(2020, 0, 1 + number)).toISOString().slice(0, 10));
+  const light = 0.86 + ((number * 7) % 10) * 0.05;
+  const { width: w, height: h } = canvas;
+  const ctx = canvas.getContext("2d");
+  painter ??= new SkyPainter(document.createElement("canvas"));
+  if (painter.canvas.width < w || painter.canvas.height < h) Object.assign(painter.canvas, { width: Math.max(w, painter.canvas.width), height: Math.max(h, painter.canvas.height) });
+  if (painter.paint({ ...sky, clouds: 0.5 }, light, { w, h, city: false })) ctx.drawImage(painter.canvas, 0, painter.canvas.height - h, w, h, 0, 0, w, h);
+  else { ctx.fillStyle = gradientFor(sky, light).match(/#\w{6}/)[0]; ctx.fillRect(0, 0, w, h); }
 }
 
 /** The living backdrop: eases toward its light, drifts slowly, and rests when nobody is looking. */

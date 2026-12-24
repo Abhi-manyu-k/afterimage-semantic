@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/app.css" />
   <link rel="stylesheet" href="/static/book.css" />
   <link rel="stylesheet" href="/static/world.css" />
+  <link rel="stylesheet" href="/static/letters.css" />
 </head>
 <body data-room="today" data-light="night">
   <canvas id="sky" aria-hidden="true"></canvas>
@@ -20,6 +21,7 @@
     <nav id="rooms" aria-label="Rooms">
       <a href="#today" data-room="today">Today</a>
       <a href="#world" data-room="world">World</a>
+      <a href="#letters" data-room="letters">Letters</a>
       <a href="#book" data-room="book">Book</a>
       <a href="#mornings" data-room="mornings">Mornings</a>
     </nav>
@@ -154,6 +156,69 @@
         <div id="mornings-year"></div>
         <div id="mornings-found" class="hidden"></div>
       </div>
+    </section>
+
+    <section id="letters" class="room" aria-label="Letters" data-view="loose">
+      <form id="letters-begin">
+        <h1>Two people, writing to each other.</h1>
+        <p>Write any letter you like, in any order. Nothing needs a chapter, and what comes first can wait until you know.</p>
+        <div class="begin-names">
+          <label>One of them<input id="begin-one" type="text" dir="auto" autocomplete="off" spellcheck="false" required placeholder="a name" /></label>
+          <label>The other<input id="begin-other" type="text" dir="auto" autocomplete="off" spellcheck="false" required placeholder="an initial" /></label>
+        </div>
+        <p>Whatever you call them for now. You can change it later, everywhere at once.</p>
+        <button class="guide-button primary" type="submit">Begin</button>
+        <button id="begin-file" class="guide-button plain" type="button">Open a saved book…</button>
+      </form>
+
+      <div id="letters-loose" class="letters-scroll">
+        <div id="spark" aria-live="polite">
+          <h1 id="spark-line" dir="auto"></h1>
+          <p id="spark-why" dir="auto"></p>
+          <div id="spark-actions">
+            <button id="spark-write" class="guide-button primary" type="button">Write a letter</button>
+            <button id="spark-other" class="guide-button plain" type="button">Something else</button>
+            <button id="spark-ask" class="guide-button plain echo" type="button">Ask my companion</button>
+          </div>
+          <div id="spark-forms">Or just start</div>
+        </div>
+        <div id="pile"></div>
+      </div>
+      <div id="pile-foot"><span id="pile-more"></span><button id="pile-sort" class="guide-button glass hidden" type="button">Help me put them in order</button></div>
+
+      <div id="letters-order" class="letters-scroll"><p id="thread-lean"></p><div id="thread"></div></div>
+      <div id="letters-tray">
+        <div id="tray"></div>
+        <div id="tray-foot"><span id="tray-hint"></span><button id="tray-sort" class="guide-button glass" type="button">Help me place them</button></div>
+      </div>
+
+      <div id="letters-sort">
+        <h1>Which one does the reader open first?</h1>
+        <p id="sort-left"></p>
+        <div id="sort-pair"></div>
+        <button id="sort-skip" class="guide-button plain" type="button">I can't tell yet. Leave it loose.</button>
+      </div>
+
+      <div id="letters-read" class="letters-scroll"><div id="reading"></div></div>
+
+      <div id="letters-write" class="letters-scroll">
+        <div id="letter-in">
+          <div id="letter-head"><p id="letter-line"></p><p id="letter-prompt" dir="auto"></p></div>
+          <aside id="letter-beside" aria-label="What this answers"></aside>
+          <div id="letter-sheet"></div>
+          <div id="letter-foot">
+            <button id="letter-answer" class="guide-button glass" type="button"></button>
+            <button id="letter-order" class="guide-button glass" type="button"></button>
+            <button id="letter-gone" class="guide-button plain" type="button">Throw it away</button>
+          </div>
+          <div id="letter-doors" class="hidden"><div id="doors-ask"></div><div id="doors-said" aria-live="polite"></div></div>
+        </div>
+      </div>
+      <footer id="letter-bar"><span id="letter-count"></span><span id="letter-state" role="status"></span><button id="letter-back" class="guide-button glass" type="button">Fold it away <kbd data-keys="⌘↩"></kbd></button></footer>
+      <aside id="letter-margin" aria-label="Companion" inert><button id="letter-margin-close" class="icon" type="button" aria-label="Close companion"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button><div id="letter-talk"></div></aside>
+
+      <nav id="letters-views" aria-label="Your letters"><button type="button" value="loose">Loose<span id="views-loose"></span></button><button type="button" value="order">In order<span id="views-order"></span></button><button type="button" value="read">Read</button></nav>
+      <button id="letters-about-open" type="button">About these two</button>
     </section>
 
     <section id="book" class="room" aria-label="Book">
@@ -466,6 +531,7 @@
     <section>
       <h3>Page</h3>
       <div class="set-row"><span>Light</span><div class="choice" data-setting="light"><button type="button" value="sunrise">Rises as you write</button><button type="button" value="day">Always day</button><button type="button" value="night">Always night</button></div></div>
+      <div class="set-row"><span>On the horizon</span><div class="choice" data-setting="horizon"><button type="button" value="city">An old city</button><button type="button" value="hills">Hills and sea</button></div></div>
       <div class="set-row"><span>Sunrise after</span><div class="choice" data-setting="goal"><button type="button" value="100">100</button><button type="button" value="250">250</button><button type="button" value="500">500</button><button type="button" value="750">750 words</button></div></div>
       <div class="set-row"><span>Typeface</span><div class="choice" data-setting="face"><button type="button" value="serif">Newsreader</button><button type="button" value="sans">Sans</button><button type="button" value="mono">Typewriter</button></div></div>
       <div class="set-row"><span>Text size</span><div class="choice" data-setting="size"><button type="button" value="18">Small</button><button type="button" value="21">Medium</button><button type="button" value="24">Large</button><button type="button" value="28">Largest</button></div></div>
@@ -485,6 +551,21 @@
       <label><input id="gather-split" type="checkbox" checked /> Make a star of each part between lines (---) or headings</label>
       <button id="gather-bring" class="button primary" type="button">Bring in</button>
     </footer>
+  </dialog>
+
+  <dialog id="letters-about" aria-label="About these two">
+    <form>
+      <header><h2>About these two</h2><button id="about-close" class="icon" type="button" aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></header>
+      <div id="about-people"></div>
+      <label for="about-question">What are you leaving open?</label>
+      <p class="about-why">Something the reader should never be told for certain. Each page can then say which way it leans, so you can keep the balance.</p>
+      <input id="about-question" type="text" dir="auto" autocomplete="off" placeholder="Did the second letter ever arrive?" />
+      <div class="about-ways"><input id="about-one" type="text" dir="auto" autocomplete="off" aria-label="One way to read it" placeholder="One way: it did" /><input id="about-other" type="text" dir="auto" autocomplete="off" aria-label="The other way to read it" placeholder="The other: it didn't" /></div>
+      <label for="about-avoid">What should this never turn into?</label>
+      <p class="about-why">Another book, an ending you don't want, a tone. Your companion keeps it in mind, and will tell you if a page drifts that way.</p>
+      <textarea id="about-avoid" rows="3" dir="auto"></textarea>
+      <div class="set-buttons"><button class="button primary" type="submit">Save</button></div>
+    </form>
   </dialog>
 
   <dialog id="name-dialog">

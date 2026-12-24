@@ -55,6 +55,7 @@ from .models import (
 from .recompute import RecomputeEngine
 from .surprise import apply_connection_action, blind_compare, find_surprise, list_connections
 from .world import World
+from .letters_api import add_letter_routes
 from .world_api import add_world_routes
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -160,6 +161,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
 
     add_daily_routes(app, ctx)
     add_world_routes(app, ctx)
+    add_letter_routes(app, ctx)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
