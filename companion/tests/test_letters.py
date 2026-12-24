@@ -405,6 +405,10 @@ class ModelTest(Base):
             self.assertEqual((here["source"], len(here["figures"])), ("piece", 2))  # signed by one, sent to the other
             self.assertEqual([(n["name"], n["kind"]) for n in world()["names"]], [("Corran", "place")])
             self.assertEqual(client.post(f"/api/letters/{made['id']}/settle").json(), {"placed": [], "new": [{"name": "Corran", "kind": "place"}]})
+            # Asked about once. Left for later, it doesn't join by itself; it waits in World.
+            self.assertEqual(client.post(f"/api/letters/{made['id']}/settle").json(), {"placed": [], "new": []})
+            self.assertEqual([(n["name"], n["kind"]) for n in world()["names"]], [("Corran", "place")])
+            self.assertNotIn("Corran", [f["name"] for f in world()["figures"]])
             # A place written on the page's own line needs no asking.
             client.ask("PATCH", f"/api/letters/{made['id']}", json={"place": "Pell Harbour"})
             self.assertEqual([p["name"] for p in client.post(f"/api/letters/{made['id']}/settle").json()["placed"]], ["Pell Harbour"])

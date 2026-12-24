@@ -234,12 +234,42 @@ def _revision_delta_summary(db: CompanionDB, piece_id: str) -> dict[str, Any]:
     }
 
 
+# A connection still stands while the wording it was found in is the wording on the page.
+_STANDS = """EXISTS (SELECT 1 FROM pieces p WHERE p.piece_id = {0}_piece_id AND p.current_revision_id = {0}_revision_id
+             AND p.is_active = 1 AND p.epistemic_layer = 'manuscript')"""
+
+
 class RecomputeEngine:
     """Keeps extracted claims, structural facets, embeddings, and stale-connection flags synchronized."""
 
     def __init__(self, db: CompanionDB, embeddings: EmbeddingManager):
         self.db = db
         self.embeddings = embeddings
+
+    def touch(self, piece_id: str) -> None:
+        """The page has changed. What was worked out from its old words goes, and is worked out again when somebody asks for it,
+        so that saving never costs more than writing the words down."""
+        with self.db.transaction() as conn:
+            for table in ("extracted_claims", "structural_facets", "embeddings"):
+                conn.execute(f"DELETE FROM {table} WHERE piece_id=?", (piece_id,))
+            conn.execute(
+                f"""UPDATE connections_log SET status='stale', updated_at=? WHERE status NOT IN ('dismissed','stale')
+                    AND ((source_piece_id=? AND NOT {_STANDS.format('source')}) OR (target_piece_id=? AND NOT {_STANDS.format('target')}))""",
+                (utc_now(), piece_id, piece_id),
+            )
+        self.embeddings.invalidate_idf()
+
+    def touch_all(self) -> None:
+        """The same for the whole book, after something that may have changed any of it."""
+        with self.db.transaction() as conn:
+            for table in ("extracted_claims", "structural_facets", "embeddings"):
+                conn.execute(f"DELETE FROM {table}")
+            conn.execute(
+                f"""UPDATE connections_log SET status='stale', updated_at=? WHERE status NOT IN ('dismissed','stale')
+                    AND NOT ({_STANDS.format('source')} AND {_STANDS.format('target')})""",
+                (utc_now(),),
+            )
+        self.embeddings.invalidate_idf()
 
     def mark_connections_stale(self, piece_id: str, valid_revision_id: str | None) -> int:
         now = utc_now()
@@ -560,20 +590,26 @@ class RecomputeEngine:
                 (piece_id, rid, json.dumps(facets), now),
             )
 
-        self.embeddings.compute_and_store_piece(piece)
         self.mark_connections_stale(piece_id, rid)
 
-    def get_facets(self, piece_id: str) -> dict[str, Any]:
+    def _facets_row(self, piece_id: str) -> Any:
+        """The facets of the page as it reads now. Working them out finds its claims as well."""
+        find = """SELECT f.facets_json FROM structural_facets f JOIN pieces p ON p.piece_id = f.piece_id
+                  WHERE f.piece_id=? AND f.revision_id = p.current_revision_id"""
         with self.db.read() as conn:
-            row = conn.execute("SELECT facets_json, revision_id FROM structural_facets WHERE piece_id=?", (piece_id,)).fetchone()
-        piece = self.db.get_piece(piece_id, include_tracks=False)
-        if row is None or (piece and row["revision_id"] != piece.get("current_revision_id")):
+            row = conn.execute(find, (piece_id,)).fetchone()
+        if row is None:
             self.recompute_piece(piece_id)
             with self.db.read() as conn:
-                row = conn.execute("SELECT facets_json FROM structural_facets WHERE piece_id=?", (piece_id,)).fetchone()
+                row = conn.execute(find, (piece_id,)).fetchone()
+        return row
+
+    def get_facets(self, piece_id: str) -> dict[str, Any]:
+        row = self._facets_row(piece_id)
         return json.loads(row["facets_json"]) if row else {}
 
     def get_claims(self, piece_id: str) -> list[dict[str, Any]]:
+        self._facets_row(piece_id)
         with self.db.read() as conn:
             rows = conn.execute("SELECT * FROM extracted_claims WHERE piece_id=?", (piece_id,)).fetchall()
         out = []

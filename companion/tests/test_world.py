@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -411,6 +412,17 @@ class KeeperTest(Base):
         self.assertEqual(self.log.read_text().split("\n")[:2], ["up", "loaded tiny"])
         k.close()
         self.until(lambda: not self.up(), "still running after close")
+
+    def test_a_model_app_that_stops_in_the_middle_of_an_answer_is_simply_not_there(self) -> None:
+        with socket.create_server(("127.0.0.1", 0)) as cut_off:
+            def answer() -> None:
+                conn, _ = cut_off.accept()
+                with conn:
+                    conn.recv(4096)
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 26\r\n\r\n")
+
+            threading.Thread(target=answer, daemon=True).start()
+            self.assertFalse(keeper._answers(f"http://127.0.0.1:{cut_off.getsockname()[1]}/v1"))
 
     def test_lm_studio_wakes_and_rests_with_the_app(self) -> None:
         k = self.wake(self.lmstudio())

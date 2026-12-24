@@ -63,7 +63,7 @@ def called(piece: dict[str, Any], most: int = 44) -> str:
     """What to call a page: its title, its subject, or how it begins. "" when there is nothing on it."""
     said = (piece.get("title") or piece.get("subject") or "").strip()
     if not said:
-        words = " ".join(past_greeting(piece.get("body") or "").split())
+        words = " ".join(past_greeting((piece.get("body") or "").lstrip()[:3000]).split())  # it is in how a page begins
         first = re.match(r"(.+?[.!?…]+[\"”’)]*)(?=\s)", words)
         said = first[1] if first and len(first[1]) <= most and len(first[1].split()) > 2 else words
     if not said and piece.get("tracks"):

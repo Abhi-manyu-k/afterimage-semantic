@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import date
+from functools import lru_cache
 from typing import Any
 
 from .db import LOOSE_ORDER, CompanionDB
@@ -106,8 +107,7 @@ class Letters:
     def __init__(self, db: CompanionDB, listener: Any = None):
         self.db = db
         self.listener = listener
-        with db.read() as conn:
-            conn.executescript(SCHEMA_SQL)
+        db.make(SCHEMA_SQL)
 
     # What the room knows about the book -----------------------------------
 
@@ -221,6 +221,9 @@ class Letters:
 
     def pieces(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Everything in order, and everything still loose."""
+        return self.db.kept("letters", self._pieces)
+
+    def _pieces(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         loose_id, notes = self.about()["loose"], self._notes()
         placed, loose = [], []
         for piece in self.db.list_pieces(epistemic_layer="manuscript"):
@@ -331,6 +334,7 @@ class Letters:
         return min(people, key=lambda n: (said[n], people.index(n)))
 
     @staticmethod
+    @lru_cache(maxsize=1500)
     def last_question(body: str) -> str:
         asked = [s.strip() for s, _, _ in split_sentences_with_spans(body) if s.strip().endswith(("?", "؟")) and len(s.split()) > 2]
         return asked[-1] if asked and len(asked[-1]) <= 200 else ""

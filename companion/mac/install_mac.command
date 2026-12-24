@@ -203,6 +203,9 @@ else
   echo "Skipping pip installation (--skip-pip)."
 fi
 
+# Compiled now, so that the first click is as quick as any other.
+"$PY_EXEC" -m compileall -q -x '[.]venv|/tests/' "$RUNTIME_ROOT/companion" || true
+
 # 6. Build Afterimage.app bundle and clear quarantine flag.
 echo "Building app bundle at:"
 echo "  $APP_DEST"

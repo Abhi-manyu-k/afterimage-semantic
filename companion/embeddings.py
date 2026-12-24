@@ -128,11 +128,22 @@ class EmbeddingManager:
             ),
         }
 
+    def _signature(self) -> tuple[tuple[str, str], ...]:
+        """Which pages there are, and which wording of each."""
+        with self.db.read() as conn:
+            return tuple(
+                (r["piece_id"], r["rev"])
+                for r in conn.execute(
+                    """SELECT p.piece_id, COALESCE(p.current_revision_id, '') AS rev FROM pieces p JOIN chapters c ON c.chapter_id = p.chapter_id
+                       WHERE p.is_active = 1 AND c.is_active = 1 AND p.epistemic_layer = 'manuscript' ORDER BY p.piece_id"""
+                )
+            )
+
     def _build_idf(self) -> dict[str, float]:
-        pieces = self.db.list_pieces(include_inactive=False, epistemic_layer="manuscript")
-        sig = tuple((p["piece_id"], p.get("current_revision_id") or "") for p in pieces)
+        sig = self._signature()
         if self._idf_cache is not None and self._idf_signature == sig:
             return self._idf_cache
+        pieces = self.db.list_pieces(include_inactive=False, epistemic_layer="manuscript")
         n_docs = max(len(pieces), 1)
         df: Counter[str] = Counter()
         for p in pieces:
@@ -167,7 +178,6 @@ class EmbeddingManager:
             return
         text = self.db.piece_searchable_text(piece)
         now = utc_now()
-        self.invalidate_idf()
         lex_vec = self.compute_lexical_vector(text)
         with self.db.transaction() as conn:
             conn.execute(

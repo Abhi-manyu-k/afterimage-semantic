@@ -13,13 +13,14 @@ import re
 from collections import Counter
 from datetime import date as Date
 from datetime import timedelta
-from typing import Any, Iterator
+from typing import TYPE_CHECKING, Any, Iterator
 
 from .journal import Journal, parse_day
-from .llm import LocalLLMClient
-from .lookup import MAY_ASK, asks_for_a_fact, hold_back
 from .quoting import true_quotes
 from .multilingual import split_sentences_with_spans
+
+if TYPE_CHECKING:
+    from .llm import LocalLLMClient
 
 PAGE_CHARS = 4500
 HISTORY_CHARS = 2500
@@ -264,6 +265,8 @@ def talk(
     system: str = SYSTEM_PROMPT, may_look: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """Stream a reply. The exchange is remembered only once some answer has arrived."""
+    from .lookup import MAY_ASK, asks_for_a_fact, hold_back  # not needed to open a page, and slow to bring in
+
     history = journal.messages(scope, limit=12)
     said: list[str] = []
     model = ""

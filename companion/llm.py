@@ -243,7 +243,7 @@ class LocalLLMClient:
                 "lms_cli_found": lms_found,
                 "reason": reason,
             }
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
             return {
                 "available": False,
                 "server_reachable": False,
@@ -261,7 +261,7 @@ class LocalLLMClient:
             try:
                 with _open(f"{self.endpoint.removesuffix('/v1')}/api/version", timeout=1.5) as resp:
                     self._ollama[self.endpoint] = "version" in json.loads(resp.read().decode("utf-8", errors="replace"))
-            except (urllib.error.URLError, OSError, ValueError, TypeError):
+            except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError, TypeError):
                 return False
         return self._ollama[self.endpoint]
 

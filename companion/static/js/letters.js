@@ -1,8 +1,8 @@
 // Pieces: write them loose, in any form and any order. Put them in order later, one easy question at a time.
 import { Paper } from "./paper.js";
-import { A_FORM, FORMS, firstWords, grain, lattice, sheet, trackRow } from "./sheets.js";
+import { A_FORM, FORMS, firstWords, glimpse, grain, lattice, sheet, trackRow } from "./sheets.js";
 import { Talk, askFor, talks, wakeModel } from "./talk.js";
-import { $, api, attempt, countWords, esc, keepPlace, lastPlace, send, showToast, slideOver, todayDate, unsaved, words } from "./util.js";
+import { $, api, attempt, countWords, esc, keepPlace, lastPlace, latest, send, showToast, slideOver, todayDate, unsaved, words } from "./util.js";
 
 const ARRIVED = {
   letter: [["unknown", "Nobody says if it arrived"], ["delivered", "It arrived"], ["delayed", "It came late"], ["lost", "It got lost"], ["unsent_draft", "It was never sent"]],
@@ -98,11 +98,24 @@ function small(p) {
   return card;
 }
 
-let piled = "";
+/** Lay out cards for these pieces, keeping every card that would look the same. */
+const looks = (p) => JSON.stringify([p.form, p.from, p.to, p.place, p.when, p.title, p.subject, p.arrived, glimpse(p), p.tracks, room.people]);
+function layOut(box, list) {
+  const had = new Map([...box.children].map((card) => [card.dataset.id, card]));
+  const cards = list.map((p) => {
+    const look = looks(p), card = had.get(p.id);
+    if (card?.look === look) return card;
+    return Object.assign(small(p), { look });
+  });
+  const keep = new Set(cards);
+  for (const card of had.values()) if (!keep.has(card)) card.remove();
+  cards.forEach((card, i) => { if (box.children[i] !== card) box.insertBefore(card, box.children[i] || null); });
+}
+
+const land = (card) => { card.classList.add("landing"); card.addEventListener("animationend", () => card.classList.remove("landing"), { once: true }); };
+
 function drawLoose() {
-  // The pile is only put out again when something in it has changed.
-  const now = JSON.stringify([room.book, room.people, room.loose]);
-  if (now !== piled) { piled = now; $("pile").replaceChildren(...room.loose.map(small)); }
+  layOut($("pile"), room.loose);
   $("pile-more").textContent = room.loose.length > 1 ? "" : room.placed.length && !room.loose.length ? "Everything is in order. The next one starts loose." : "";
   $("pile-sort").classList.toggle("hidden", room.loose.length < (room.placed.length ? 1 : 2));
 }
@@ -308,7 +321,7 @@ function rested(e) {
 export async function openPiece(id) {
   await saveLetter();
   piece = find(id);
-  if (!piece) { adopt(await api("/api/letters")); piece = find(id); }
+  if (!piece) { adopt(await latest("/api/letters")); piece = find(id); }
   if (!piece) return show("loose");
   // Words that never reached the disk are still here.
   try {
@@ -351,7 +364,6 @@ async function putDown() {
   await saveLetter();
   if (piece && hollow(piece)) await attempt(() => api(`/api/pieces/${piece.id}`, { method: "DELETE" }));
   piece = null;
-  adopt(await api("/api/letters"));
 }
 
 async function fold() {
@@ -361,10 +373,11 @@ async function fold() {
     $("letters").classList.add("folding");
     await new Promise((ok) => setTimeout(ok, still() ? 0 : 360));
     await putDown();
+    adopt(await latest("/api/letters"));
     $("letters").classList.remove("folding");
     show(from === "write" ? "loose" : from);
     const back = document.querySelector(`.letters-scroll [data-id="${id}"]`);
-    back?.classList.add("landing");
+    if (back) land(back);
     if (view === "loose") await nextSpark(); else back?.scrollIntoView({ block: "center" });
     if (find(id)) await settle(id);
   });
@@ -379,9 +392,9 @@ async function letGo() {
     if (hollow(gone)) return fold();
     piece = null;
     setTalking(false);
-    adopt(await api("/api/letters"));
+    adopt(await latest("/api/letters"));
     show(from);
-    showToast("Thrown away.", { label: "Undo", run: () => attempt(async () => { await send("POST", `/api/pieces/${gone.id}/restore`); adopt(await api("/api/letters")); show(view); }) });
+    showToast("Thrown away.", { label: "Undo", run: () => attempt(async () => { await send("POST", `/api/pieces/${gone.id}/restore`); adopt(await latest("/api/letters")); show(view); }) });
     if (view === "loose") await nextSpark();
   });
 }
@@ -485,7 +498,7 @@ function drawOrder() {
   });
   if (!room.placed.length) rows.push(el("div", { className: "thread-none" }, el("h1", { textContent: "Nothing is in order yet." }), el("p", { textContent: "Drag a loose page up here, or answer a few easy questions and let the order find itself." })));
   $("thread").replaceChildren(...rows);
-  $("tray").replaceChildren(...room.loose.map(small));
+  layOut($("tray"), room.loose);
   $("tray-hint").textContent = room.loose.length ? "Loose. Drag one into place." : "";
   $("tray-sort").classList.toggle("hidden", !room.loose.length || room.loose.length + room.placed.length < 2);
   $("letters-tray").classList.toggle("hidden", !room.loose.length);
@@ -552,7 +565,8 @@ function dragging(e) {
       const inOrder = room.placed.some((p) => p.id === id);
       if (before === null) { if (inOrder) adopt(await send("POST", `/api/letters/${id}/loosen`)); } else adopt(await send("POST", `/api/letters/${id}/place`, { before }));
       drawOrder();
-      document.querySelector(`#thread [data-id="${id}"]`)?.classList.add("landing");
+      const put = document.querySelector(`#thread [data-id="${id}"]`);
+      if (put) land(put);
     });
   };
   const up = () => { if (ghost) { cancelAnimationFrame(raf); aim(); } stop(true); };
@@ -722,7 +736,7 @@ async function askCompanion() {
 // Coming and going ----------------------------------------------------------------
 
 export async function showLetters(id) {
-  adopt(await api("/api/letters"));
+  adopt(await latest("/api/letters"));
   if (!room.ready) { show("loose"); return; }
   if (id === "new") { show("loose"); await nextSpark(); return write({ form: "prose" }); }
   if (["order", "read", "loose"].includes(id)) { show(id); if (id === "loose") await nextSpark(); return; }
@@ -785,7 +799,7 @@ export function initLetters(deps) {
     if (hollow(piece)) return showToast("Write something on it first.");
     if (room.placed.some((p) => p.id === id)) { adopt(await send("POST", `/api/letters/${id}/loosen`)); piece = find(id); $("letter-order").textContent = "Put it in order"; return showToast("It's loose again."); }
     setTalking(false);
-    adopt(await api("/api/letters"));
+    adopt(await latest("/api/letters"));
     piece = null;
     await sortLoose([id]);
     if (view === "write") show("order");

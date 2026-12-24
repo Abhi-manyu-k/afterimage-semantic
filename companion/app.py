@@ -4,23 +4,25 @@ from __future__ import annotations
 
 import resource
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 from . import __version__, keeper
 from .ambiguity import check_both_ways
-from .config import DEFAULT_PROJECT_NAME, LOOPBACK_HOSTS, get_data_dir, sanitize_project_name, validate_loopback_url
+from .config import DEFAULT_PROJECT_NAME, get_data_dir, sanitize_project_name, validate_loopback_url
 from .daily_api import add_daily_routes
 from .db import CompanionDB, list_projects
+from .door import file_at, first_page, ours
 from .embeddings import EmbeddingManager
 from .epistemic import analyze_perspective, draft_reply_in_voice, list_reply_drafts
 from .io_formats import export_lossless_json, export_readable_markdown, import_lossless_json
 from .journal import Journal
+from .kept import unless_seen
 from .learning import (
     apply_preference_action,
     compare_raw_wordings,
@@ -61,8 +63,6 @@ from .world import World
 from .letters_api import add_letter_routes
 from .world_api import add_world_routes
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
-
 
 def _rss_mb() -> float:
     usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -75,23 +75,29 @@ def _rss_mb() -> float:
 class AppContext:
     """Holds active project DB and pluggable local engines."""
 
-    def __init__(self, data_dir: Path | str | None = None, project_name: str = DEFAULT_PROJECT_NAME):
+    def __init__(self, data_dir: Path | str | None = None, project_name: str = DEFAULT_PROJECT_NAME, journal: Journal | None = None, db: CompanionDB | None = None):
+        """The journal and the book may be open already: the first page is shown from them before anything here exists."""
         self.data_dir = get_data_dir(data_dir)
-        copy_before_update(self.data_dir, __version__)
-        self.journal = Journal(self.data_dir)
-        self.journal.daily_backup()
+        if journal is None:
+            copy_before_update(self.data_dir, __version__)
+        self.journal = journal or Journal(self.data_dir)
+        self.db: CompanionDB | None = None
+        self.settled = False
         self.keeper = ModelKeeper(self.data_dir)
         # On a small computer the model is given less to hold in mind, and gives its memory back sooner.
         self.small = keeper.small()
         self.keeper.reads, self.keeper.keep = (READS_SMALL, "10m") if self.small else (READS, "2h")
         self.listener = Listener(self.data_dir)
-        self.select_project(project_name)
+        self.select_project(project_name, db)
 
-    def select_project(self, project_name: str) -> None:
+    def select_project(self, project_name: str, db: CompanionDB | None = None) -> None:
         safe = sanitize_project_name(project_name)
-        self.db = CompanionDB(project_name=safe, data_dir=self.data_dir)
+        before, self.db = self.db, db or CompanionDB(project_name=safe, data_dir=self.data_dir)
+        if before is not None:
+            before.close()
         World(self.db)
-        self.db.daily_backup()
+        if self.settled:
+            self.db.daily_backup()
         self.embeddings = EmbeddingManager(self.db)
         self.recompute = RecomputeEngine(self.db, self.embeddings)
         self.share_model_settings()
@@ -105,6 +111,30 @@ class AppContext:
         self.llm.reads, self.llm.keep = self.keeper.reads, self.keeper.keep
         self.look_after_model()
 
+    def settle_in(self, wait: float = 0.0) -> None:
+        """What a day's opening asks for and nobody should have to wait for: the daily copies, and one quiet read through the
+        book so that World is there at once. Starts by itself when Afterimage does, a moment after the page."""
+
+        def work() -> None:
+            time.sleep(wait)
+            for copy in (self.journal.daily_backup, self.db.daily_backup):
+                try:
+                    copy()
+                except Exception as exc:  # a full disk must not keep somebody from their own writing
+                    print(f"Afterimage couldn't make today's copy: {exc}", file=sys.stderr, flush=True)
+            self.settled = True
+            try:
+                World(self.db).warm()
+            except Exception as exc:  # it will be read when it is needed
+                print(f"Afterimage couldn't read ahead: {exc}", file=sys.stderr, flush=True)
+
+        threading.Thread(target=work, daemon=True, name="settling in").start()
+
+    def close(self) -> None:
+        self.keeper.close()
+        self.journal.kept.close()
+        self.db.close()
+
     def look_after_model(self) -> None:
         """Whether Afterimage wakes the model and puts it away, or leaves that to the writer."""
         with_app = bool(self.journal.settings()["llm_with_app"])
@@ -114,9 +144,10 @@ class AppContext:
     def share_model_settings(self) -> None:
         """The local model is connected once for the whole app; projects follow that choice."""
         if self.journal.has_setting("llm_enabled"):
-            chosen = self.journal.settings()
+            chosen, here = self.journal.settings(), self.db.get_settings()
             for key in ("llm_enabled", "llm_endpoint", "llm_model"):
-                self.db.update_setting(key, chosen[key])
+                if here[key] != chosen[key]:
+                    self.db.update_setting(key, chosen[key])
 
     def connect_model(self, **values: Any) -> None:
         """Change llm_enabled, llm_endpoint or llm_model everywhere. The endpoint must be loopback."""
@@ -142,39 +173,36 @@ class AppContext:
         return self.llm if bool(self.db.get_settings().get("llm_enabled", False)) else None
 
 
-def _is_loopback(netloc: str) -> bool:
-    try:
-        return (urlsplit(f"//{netloc}").hostname or "") in LOOPBACK_HOSTS
-    except ValueError:
-        return False
-
-
-def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_PROJECT_NAME) -> FastAPI:
-    ctx = AppContext(data_dir=data_dir, project_name=project_name)
+def create_app(
+    data_dir: Path | str | None = None, project_name: str = DEFAULT_PROJECT_NAME, journal: Journal | None = None, db: CompanionDB | None = None
+) -> FastAPI:
+    ctx = AppContext(data_dir, project_name, journal, db)
     app = FastAPI(title="Afterimage Companion", version=__version__, docs_url=None, redoc_url=None)
     app.state.ctx = ctx
 
-    if STATIC_DIR.exists():
-        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    @app.api_route("/static/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    def files(request: Request, path: str) -> Response:
+        status, body, kind, keep = file_at(request.url.path)
+        return Response(b"" if request.method == "HEAD" else body, status, {"Cache-Control": keep}, kind)
 
     active_llm = ctx.active_llm
 
     @app.middleware("http")
     async def only_this_app(request: Request, call_next: Any) -> Any:
         """Other websites open in a browser must not be able to read or change the writing here."""
-        origin = request.headers.get("origin")
-        if not _is_loopback(request.headers.get("host", "")) or (
-            origin is not None and urlsplit(origin).netloc != request.headers.get("host")
-        ):
+        if not ours(dict(request.headers)):
             return JSONResponse({"detail": "This address only answers Afterimage itself."}, status_code=403)
         response = await call_next(request)
-        if not request.url.path.startswith("/static/fonts/"):
-            response.headers.setdefault("Cache-Control", "no-cache" if request.url.path.startswith("/static/") else "no-store")
+        response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @app.get("/", include_in_schema=False)
-    def serve_index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+    def serve_index() -> HTMLResponse:
+        return HTMLResponse(first_page(ctx.journal, ctx.db))
+
+    @app.post("/api/awake")
+    def awake() -> dict[str, Any]:
+        return {}
 
     add_daily_routes(app, ctx)
     add_world_routes(app, ctx)
@@ -228,7 +256,10 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         return {"active": ctx.db.project_name, "projects": list_projects(ctx.data_dir)}
 
     @app.get("/api/manuscript")
-    def api_manuscript() -> dict[str, Any]:
+    def api_manuscript(request: Request) -> Response:
+        return unless_seen(request, ctx.db.kept, "manuscript", manuscript)
+
+    def manuscript() -> dict[str, Any]:
         chapters = ctx.db.list_chapters(include_inactive=False)
         active_manuscript = ctx.db.list_pieces(include_inactive=False, epistemic_layer="manuscript")
         # Attach light track summaries for playlist items.
@@ -272,7 +303,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         updated = ctx.db.update_chapter(chapter_id, {"is_active": False})
         if updated is None:
             raise HTTPException(status_code=404, detail="Chapter not found.")
-        ctx.recompute.recompute_all()
+        ctx.recompute.touch_all()
         return {"deleted": True, "chapter": updated}
 
     @app.post("/api/chapters/reorder")
@@ -288,7 +319,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         tracks = [t.model_dump() for t in req.tracks] if req.tracks else None
         piece_data = req.model_dump(exclude={"tracks"})
         piece = ctx.db.create_piece(piece_data, tracks=tracks)
-        ctx.recompute.recompute_piece(piece["piece_id"])
+        ctx.recompute.touch(piece["piece_id"])
         return piece
 
     @app.get("/api/pieces/{piece_id}")
@@ -308,7 +339,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         updated = ctx.db.update_piece_autosave(piece_id, updates)
         if updated is None:
             raise HTTPException(status_code=404, detail="Piece not found.")
-        ctx.recompute.recompute_piece(piece_id)
+        ctx.recompute.touch(piece_id)
         return {**updated, "called": name_of(updated), "written_read": read_when(updated["written_time_label"])}
 
     @app.post("/api/pieces/{piece_id}/checkpoint")
@@ -317,7 +348,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
             piece, prev_rev, new_rev = ctx.db.create_checkpoint(piece_id, body=req.body, note=req.note)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        ctx.recompute.recompute_piece(piece_id)
+        ctx.recompute.touch(piece_id)
         learning = record_checkpoint_evidence(ctx.db, piece_id, prev_rev, new_rev)
         return {
             "piece": piece,
@@ -339,7 +370,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         restored = ctx.db.restore_piece(piece_id)
         if restored is None:
             raise HTTPException(status_code=404, detail="Piece not found.")
-        ctx.recompute.recompute_piece(piece_id)
+        ctx.recompute.touch(piece_id)
         return {"restored": True, "piece": restored}
 
     @app.post("/api/pieces/reorder")
@@ -360,7 +391,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
             piece = ctx.db.restore_revision(piece_id, revision_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        ctx.recompute.recompute_piece(piece_id)
+        ctx.recompute.touch(piece_id)
         return {"piece": piece}
 
     @app.put("/api/pieces/{piece_id}/playlist")
@@ -374,7 +405,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        ctx.recompute.recompute_piece(piece_id)
+        ctx.recompute.touch(piece_id)
         return res
 
     @app.post("/api/pieces/{piece_id}/perspective")
@@ -420,7 +451,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         )
         with ctx.db.transaction() as conn:
             conn.execute("UPDATE reply_drafts SET status='accepted' WHERE draft_id=?", (draft_id,))
-        ctx.recompute.recompute_piece(new_piece["piece_id"])
+        ctx.recompute.touch(new_piece["piece_id"])
         return {"accepted": True, "piece": new_piece, "is_machine_origin": True}
 
     @app.post("/api/reply-drafts/{draft_id}/discard")
@@ -568,7 +599,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         ctx.share_model_settings()
-        ctx.recompute.recompute_all()
+        ctx.recompute.touch_all()
         recompute_preferences(ctx.db)
         return {**stats, "active_project": ctx.db.project_name}
 
@@ -581,11 +612,11 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         payload = item["payload"]
         if atype == "piece_body":
             ctx.db.update_piece_autosave(payload["piece_id"], {"body": payload["body"]})
-            ctx.recompute.recompute_piece(payload["piece_id"])
+            ctx.recompute.touch(payload["piece_id"])
             return {"undone": True, "action_type": atype, "piece_id": payload["piece_id"]}
         if atype == "delete_piece":
             ctx.db.restore_piece(payload["piece_id"])
-            ctx.recompute.recompute_piece(payload["piece_id"])
+            ctx.recompute.touch(payload["piece_id"])
             return {"undone": True, "action_type": atype, "piece_id": payload["piece_id"]}
         return {"undone": False, "reason": f"Unsupported undo type: {atype}"}
 

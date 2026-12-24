@@ -24,12 +24,13 @@ def main() -> None:
     print(f"Private data directory: {resolved_data}")
     print(f"Active project: {args.project}")
     ctx = app.state.ctx
+    ctx.settle_in(1.5)
     if ctx.wake_model():
         print("Waking your local model. It will rest again when Afterimage stops.")
     try:
         uvicorn.run(app, host=DEFAULT_HOST, port=args.port, log_level="warning")
     finally:
-        ctx.keeper.close()
+        ctx.close()
 
 
 if __name__ == "__main__":

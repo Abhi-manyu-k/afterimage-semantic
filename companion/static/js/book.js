@@ -1,7 +1,7 @@
 // The book: chapters, letters, playlists and drafts, with its four reading tools.
 import { Paper } from "./paper.js";
 import { Talk, talks, wakeModel } from "./talk.js";
-import { $, api, askText, attempt, command, countWords, esc, keepPlace, lastPlace, saveFile, send, showToast, words, unsaved } from "./util.js";
+import { $, api, askText, attempt, command, esc, keepPlace, lastPlace, latest, saveFile, send, showToast, words, unsaved } from "./util.js";
 
 let paper, talk, openSettings, goTo;
 
@@ -74,7 +74,8 @@ async function loadProjects() {
 
 async function loadManuscript(selectPieceId = null) {
   await flushAutosave();
-  const m = await api("/api/manuscript");
+  const m = await latest("/api/manuscript");
+  const same = m === state.manuscript; // then everything around the page is still right
   state.manuscript = m;
   $("toggle-personalization").checked = Boolean(m.settings.personalization_enabled);
 
@@ -82,10 +83,12 @@ async function loadManuscript(selectPieceId = null) {
   const dl = $("correspondent-list");
   dl.innerHTML = (m.correspondents || []).map((c) => `<option value="${esc(c)}"></option>`).join("");
 
-  renderOutline();
-  renderDrawers();
+  if (!same) {
+    renderOutline();
+    renderDrawers();
+    renderPinnedConnections();
+  }
   renderBookReader();
-  renderPinnedConnections();
 
   const targetId = selectPieceId || state.activePieceId;
   const allAccessible = [
@@ -329,9 +332,13 @@ function renderDrawers() {
   });
 }
 
+/** The whole book is a lot to lay out, so that is only done for somebody who is reading it. */
+let readerShows = [];
 function renderBookReader() {
   const m = state.manuscript;
-  if (!m) return;
+  if (!m || state.viewMode !== "read") return;
+  if (readerShows[0] === m && readerShows[1] === state.orderMode) return;
+  readerShows = [m, state.orderMode];
   const view = $("book-reader-view");
   if (state.orderMode === "chronology") {
     const blocks = (m.chronology.timeline || []).map((entry) => {
@@ -498,7 +505,7 @@ function updateMetaSummary(piece) {
 }
 
 function updateEditorStats() {
-  $("editor-word-count").textContent = words(countWords($("piece-body").value));
+  $("editor-word-count").textContent = words(paper.words);
   $("editor-scripts").textContent = detectScriptsClient($("piece-body").value);
 }
 
@@ -1420,9 +1427,8 @@ function initBook(deps) {
 
 /** Always reads the book afresh: passages may have arrived from a morning page. */
 async function showBook(pieceId = null) {
-  await loadProjects();
   if (pieceId) setViewMode("edit");
-  await loadManuscript(pieceId);
+  await Promise.all([loadProjects(), loadManuscript(pieceId)]);
   paper.fit();
 }
 

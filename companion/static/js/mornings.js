@@ -1,18 +1,16 @@
 // Mornings: a year as bands of sky, one sliver for each day written.
-import { SkyPainter, gradientFor, skyFor } from "./sky.js";
-import { $, api, asDate, isoDate, longDate, saveFile, todayDate, words } from "./util.js";
+import { horizon, skyFor, smallSky } from "./sky.js";
+import { $, api, asDate, latest, isoDate, longDate, saveFile, todayDate, words } from "./util.js";
 
 let goTo;
-let painter;
 let days = new Map();
 const TILE = { w: 40, h: 128 };
 
 function paintTile(ctx, date, light, x) {
-  painter ??= new SkyPainter(Object.assign(document.createElement("canvas"), { width: TILE.w, height: TILE.h }));
-  if (painter.paint({ ...skyFor(date), sunX: 0.5 }, light, { detail: 0 })) ctx.drawImage(painter.canvas, x, 0);
-  else { ctx.fillStyle = gradientFor(skyFor(date), light).match(/#\w{6}/)[0]; ctx.fillRect(x, 0, TILE.w, TILE.h); }
+  smallSky(ctx, { sky: { ...skyFor(date), sunX: 0.5 }, light, ...TILE, detail: 0 }, x);
 }
 
+let shown = []; // what the year on screen was drawn from
 const REST = "Move across a morning to read the line it left.";
 
 function describe(date) {
@@ -60,7 +58,9 @@ function monthBand(key) {
 }
 
 export async function showMornings() {
-  const got = await api("/api/days");
+  const got = await latest("/api/days");
+  if (shown[0] === got && shown[1] === todayDate() && shown[2] === horizon()) return runSearch(); // the same year as last time
+  shown = [got, todayDate(), horizon()];
   days = new Map(got.days.map((d) => [d.date, d]));
   const now = todayDate();
   const months = [...new Set([...days.keys(), now].map((d) => d.slice(0, 7)))].sort().reverse();

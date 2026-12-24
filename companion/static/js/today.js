@@ -1,14 +1,16 @@
 // Today: a page before dawn. Writing raises the sun.
 import { startPiece } from "./letters.js";
 import { Paper } from "./paper.js";
+import { gradientFor, skyFor } from "./sky.js";
 import { Talk, talks, wakeModel } from "./talk.js";
-import { $, api, attempt, countWords, esc, longDate, send, showToast, slideOver, todayDate, words, unsaved } from "./util.js";
+import { $, api, attempt, esc, longDate, send, showToast, slideOver, todayDate, words, unsaved } from "./util.js";
 
 let sky, openSettings, goTo;
 let settings = { goal: 250, light: "sunrise" };
 let day = null; // the page on screen, as last saved
 let lines = []; // earlier lines of the writer's own
 let lineAt = 0;
+let more = false; // some are still being looked for
 let letters = false; // the book is being written in pieces
 let openingSkip = 0;
 let paper, talk;
@@ -23,12 +25,13 @@ export const currentDate = () => day?.date;
 // Light ---------------------------------------------------------------
 
 function applyLight({ seconds = 0 } = {}) {
-  const progress = Math.min(1, countWords(area().value) / settings.goal);
+  const progress = Math.min(1, paper.words / settings.goal);
   const risen = day.risen;
   let light = risen ? 2 : Math.pow(progress, 0.75) * 0.98;
   if (settings.light === "day") light = 2;
   if (settings.light === "night") light = Math.min(light, 1);
   sky.setLight(light, { seconds });
+  noteSky(light);
   const turn = () => { if (document.body.dataset.room === "today") document.body.dataset.light = light > 1.4 ? "day" : "night"; };
   clearTimeout(applyLight.turn);
   // Text changes colour as the sky passes through the middle, not before it.
@@ -36,20 +39,34 @@ function applyLight({ seconds = 0 } = {}) {
   else turn();
 }
 
+/** Something like today's sky, to stand in for it for a moment the next time the app opens. */
+let noted = "";
+function noteSky(light) {
+  if (day.date !== todayDate()) return;
+  const like = JSON.stringify([day.date, gradientFor(skyFor(day.date), light)]);
+  if (like !== noted) try { localStorage.setItem("afterimage.before", (noted = like)); } catch { /* storage full or off */ }
+}
+
 function riseIfReady() {
-  if (day.risen || countWords(area().value) < settings.goal) return;
+  if (day.risen || paper.words < settings.goal) return;
   day.risen = true;
   applyLight({ seconds: 6 });
 }
 
 // Saving --------------------------------------------------------------
 
-function noteDraft() {
+let drafting = 0;
+/** Every key is kept at once, before anything is sent anywhere. On a very long page, a few times a second. */
+function noteDraft(now = true) {
+  if (!now && area().value.length > 20000) { drafting ||= setTimeout(noteDraft, 250); return; }
+  clearTimeout(drafting);
+  drafting = 0;
+  if (!day || (!now && area().value === day.body)) return;
   try { localStorage.setItem(draftKey(day.date), JSON.stringify({ body: area().value, at: Date.now() })); } catch { /* storage full or off */ }
 }
 
 function changed() {
-  noteDraft();
+  noteDraft(false);
   unsaved("today", true);
   $("page-state").textContent = "";
   clearTimeout(timer);
@@ -71,6 +88,8 @@ export async function save(extra) {
     day = { ...saved, risen: saved.risen || day.risen };
     if (area().value === body) {
       unsaved("today", false);
+      clearTimeout(drafting);
+      drafting = 0;
       try { localStorage.removeItem(draftKey(date)); } catch { /* nothing kept */ }
     }
     $("page-state").textContent = "";
@@ -121,7 +140,7 @@ export async function showVersions() {
 // The page ------------------------------------------------------------
 
 function showCount() {
-  const n = countWords(area().value);
+  const n = paper.words;
   $("page-count").textContent = n ? words(n) + (day.risen || settings.light !== "sunrise" ? "" : ` · sunrise at ${settings.goal}`) : "";
   $("page-done").classList.toggle("hidden", !n);
   $("today").classList.toggle("begun", n > 0);
@@ -161,7 +180,7 @@ function showLine({ fresh = true } = {}) {
   el.textContent = line.line;
   $("afterimage-source").textContent = line.label;
   $("afterimage-source").disabled = !line.date && !line.owner && !["letter", "page"].includes(line.kind);
-  $("afterimage-another").classList.toggle("hidden", lines.length < 2);
+  $("afterimage-another").classList.toggle("hidden", lines.length < 2 && !more);
   if (fresh) {
     el.classList.remove("appearing");
     void el.offsetWidth;
@@ -182,13 +201,14 @@ async function askOpening() {
   area().focus();
 }
 
-export async function openDay(date) {
+/** `given` is what came with the page itself. Then its words are already here, perhaps with new ones typed after them. */
+export async function openDay(date, given) {
   if (day) await save();
-  const got = await api(`/api/today/${date}`);
+  const got = given || await api(`/api/today/${date}`);
   settings = got.settings;
   day = got.day;
-  let body = day.body;
-  try {
+  let body = given ? area().value : day.body;
+  if (!given) try {
     const draft = JSON.parse(localStorage.getItem(draftKey(date)) || "null");
     if (draft && draft.body !== body && draft.at > Date.parse(day.updated_at || 0)) body = draft.body;
   } catch { /* no draft */ }
@@ -198,6 +218,7 @@ export async function openDay(date) {
   $("page-back").classList.toggle("hidden", isToday);
   lines = got.afterimages.length ? got.afterimages : [{ line: got.opening, label: "A place to start", date: "" }];
   lineAt = 0;
+  more = Boolean(got.more);
   openingSkip = 0;
   $("afterimage-bring").classList.toggle("hidden", !got.first_time);
   letters = got.letters;
@@ -205,7 +226,7 @@ export async function openDay(date) {
   $("afterimage").classList.toggle("hidden", !isToday && Boolean(body.trim()));
   showLine({ fresh: document.body.classList.contains("ready") }); // as the app opens, it simply comes with the page
   sky.setDate(date);
-  area().value = body;
+  if (!given) area().value = body;
   paper.fit();
   talk.show(got.messages);
   hideBar();
@@ -213,10 +234,21 @@ export async function openDay(date) {
   if (body !== day.body) changed();
   applyLight();
   showCount();
+  if (more) moreLines(date);
+  if (given) return;
   $("page-scroll").scrollTop = 0;
   area().setSelectionRange(body.length, body.length);
   // A page that fits is shown from its top. Only a long one opens at the line being written.
   if (body.trim() && paper.caretTop() > innerHeight * 0.62) followCaret(false);
+}
+
+/** The other things that could stand above the page take longer to find. The one already there stays. */
+async function moreLines(date) {
+  const got = await api(`/api/today/${date}`).catch(() => null);
+  if (day.date !== date) return;
+  more = false;
+  lines.push(...(got?.afterimages || []).filter((l) => !lines.some((had) => had.line === l.line)));
+  $("afterimage-another").classList.toggle("hidden", lines.length < 2);
 }
 
 export function focusPage() { area().focus({ preventScroll: true }); }
@@ -296,7 +328,7 @@ export async function closePage() {
   document.body.classList.add("closing");
   applyLight({ seconds: 4 });
   $("postcard-date").textContent = longDate(day.date);
-  $("postcard-words").textContent = words(countWords(area().value));
+  $("postcard-words").textContent = words(paper.words);
   $("postcard-line").textContent = "";
   $("postcard-echo").classList.add("hidden");
   $("postcard").classList.remove("hidden");
@@ -343,7 +375,7 @@ function wrap(ctx, text, width) {
 
 /** Draw the morning as a picture: its sky, its date, the line kept from it. */
 async function savePicture() {
-  const { SkyPainter, skyFor } = await import("./sky.js");
+  const { SkyPainter } = await import("./sky.js");
   const [w, h] = [2400, 1600];
   const paint = document.createElement("canvas");
   const out = document.createElement("canvas");

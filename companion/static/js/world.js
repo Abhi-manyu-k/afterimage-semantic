@@ -3,7 +3,7 @@ import { openGather, initGather } from "./gather.js";
 import { Graph } from "./graph.js";
 import { Talk, askFor, talks, wakeModel } from "./talk.js";
 import { startPiece } from "./letters.js";
-import { $, api, askText, attempt, send, showToast, slideOver, todayDate, unsaved } from "./util.js";
+import { $, api, askText, attempt, latest, send, showToast, slideOver, todayDate, unsaved } from "./util.js";
 
 const KIND = { person: "Person", place: "Place", thing: "Thing", law: "Way of this world" };
 const GROUPS = [["person", "People"], ["place", "Places"], ["thing", "Things"], ["law", "Ways of this world"]];
@@ -42,7 +42,7 @@ function waved(add) {
 const draftKey = () => `afterimage.answer.${world.book}.${step.key}`;
 
 async function refresh(fresh = "") {
-  world = await api("/api/world");
+  world = await latest("/api/world");
   $("world").classList.toggle("bare", !world.figures.length);
   $("world").classList.toggle("unlit", !world.stars.length && !world.figures.length);
   draw(fresh);
@@ -61,8 +61,12 @@ function nameButton(id, label = figure(id).name) {
 }
 
 /** Everything in the middle and on the left. `fresh` is a scrap or a name that has just been kept, so it can be seen landing. */
+let drawn = [];
 function draw(fresh = "") {
   const about = subject || behind;
+  const like = [world, about, shownStar, loose, view, withPages()];
+  if (!fresh && like.every((x, i) => x === drawn[i])) return undefined; // it is all still there
+  drawn = like;
   const list = $("index-list");
   const at = list.scrollTop;
   const entry = (id, label) => {

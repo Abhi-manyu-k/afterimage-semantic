@@ -27,8 +27,9 @@ from companion.llm import LocalLLMClient, ThinkFilter
 
 
 class Reply:
-    def __init__(self, status: int, body: bytes):
+    def __init__(self, status: int, body: bytes, headers: Any = None):
         self.status_code = status
+        self.headers = headers
         self.text = body.decode("utf-8", errors="replace")
 
     def json(self) -> Any:
@@ -63,7 +64,7 @@ class Client:
         try:
             conn.request(method, path, body, {"Content-Type": "application/json", **(headers or {})})
             got = conn.getresponse()
-            return Reply(got.status, got.read())
+            return Reply(got.status, got.read(), got.headers)
         finally:
             conn.close()
 

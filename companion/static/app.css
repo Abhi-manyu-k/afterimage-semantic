@@ -41,7 +41,8 @@ body[data-light="night"] {
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
-body { background: var(--paper); color: var(--ink); font: 13.5px/1.5 var(--sans); -webkit-font-smoothing: antialiased; transition: color 1.2s, background-color 0.4s; }
+body { background: var(--paper); color: var(--ink); font: 13.5px/1.5 var(--sans); -webkit-font-smoothing: antialiased; transition: background-color 0.4s; }
+body[data-room="today"] { transition: color 1.2s, background-color 0.4s; } /* only where there is a sunrise: every word in the room is repainted on the way */
 button, input, textarea, select { font: inherit; color: inherit; letter-spacing: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; }
 button:disabled { cursor: default; }
@@ -64,9 +65,11 @@ kbd { font: 11px var(--sans); color: var(--faint); }
 main { position: absolute; inset: 0; }
 .room { position: absolute; inset: 0; }
 body:not([data-room="today"]) #today, body:not([data-room="mornings"]) #mornings, body:not([data-room="book"]) #book, body:not([data-room="world"]) #world { display: none; }
-/* The window opens dark, and everything arrives in it together, once. */
-body:not(.ready) :is(#sky, #chrome, main) { opacity: 0; }
-main, #sky { transition: opacity 0.7s; }
+/* The page comes first, ready to be written on. Then the sky comes up behind it, once, with everything around the edges. */
+body:not(.ready, .here) main, body:not(.ready) :is(#chrome, #page-foot), #sky:not(.up) { opacity: 0; }
+.ready:not(.here) main { transition: opacity 0.7s; }
+#sky { transition: opacity 0.9s; }
+body:is([data-room="today"], [data-room="world"], [data-room="letters"]) { background-image: var(--before, linear-gradient(#121726, #1d2336 80%, #0d111b 90%)); }
 
 #chrome { position: fixed; inset: 0 0 auto; height: var(--bar); z-index: 30; pointer-events: none; transition: opacity 0.6s; }
 #drag { position: absolute; inset: 0; display: none; }
@@ -117,7 +120,8 @@ main, #sky { transition: opacity 0.7s; }
   font: 400 var(--page-size)/1.62 var(--page-face); white-space: pre-wrap; overflow-wrap: break-word; unicode-bidi: plaintext; text-align: start; transition: color 1.2s; }
 .page-text:focus-visible { outline: none; }
 .page-text::placeholder { color: var(--faint); opacity: 1; }
-.paper-twin { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; height: auto; }
+.paper-twin { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; height: auto; contain: layout style; }
+.paper-twin > div { unicode-bidi: plaintext; }
 
 #page-foot { position: absolute; inset: auto 0 0; display: flex; align-items: center; gap: 16px; padding: 0 20px 16px; transition: opacity 0.6s; pointer-events: none; }
 #page-foot > * { pointer-events: auto; }
