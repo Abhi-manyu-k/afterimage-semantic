@@ -14,7 +14,7 @@ from companion.db import CompanionDB
 from companion.ear import SURE, Voice, closest, describe_voice, passages, two_lines
 from companion.io_formats import export_lossless_json, import_lossless_json
 from companion.letters import OPEN_SPARKS, SPARKS, Letters, named
-from companion.letters_api import model_spark, question, two_doors
+from companion.letters_api import ABOUT_ALL, question, two_doors
 from companion.llm import READS, LocalLLMClient
 from companion.muse import build_messages
 from companion.tests.test_daily import Client, FakeModel
@@ -296,7 +296,10 @@ class ModelTest(Base):
         fake = FakeModel(["One line."])
         self.addCleanup(fake.close)
         llm = LocalLLMClient(fake.url)
-        self.assertEqual(model_spark(llm, room, ["You could go on."]), "One line.")
+        for ask in ABOUT_ALL:
+            shown, _ = question(room, "all", ask)
+            self.assertIn("Who did that?", shown)
+        self.assertIn("a child standing on another child", room.about_all("Who set the tide clock wrong?"))
         self.assertEqual(two_doors(llm, room, back["id"]), {"line": "", "one": "", "other": ""})
         for quoted, kept in (("You set the tide clock wrong yourself.", True), ("I never said this.", False)):
             both = FakeModel([f'LINE: "{quoted}"\n**A:** She is teasing.\nB. He is talking to himself.'])
@@ -321,6 +324,49 @@ class ModelTest(Base):
             self.assertTrue(any(line["kind"] == "letter" for line in client.get("/api/today/2031-04-02").json()["afterimages"]))
             said = client.post(f"/api/letters/{made['id']}/talk", json={"ask": "voice"}).text
             self.assertIn("not_connected", said)
+            self.assertIn("not_connected", client.post("/api/letters/all/talk", json={"ask": "next"}).text)
+            self.assertEqual(client.post("/api/letters/all/talk", json={"ask": "voice"}).status_code, 400)
+            self.assertEqual(client.post(f"/api/letters/{made['id']}/talk", json={"ask": "next"}).status_code, 400)
+
+    def test_what_was_decided_in_world_is_there_while_writing(self) -> None:
+        with Client(create_app(self.dir)) as client:
+            client.post("/api/letters/begin", json={"one": "Mara", "other": "Idris"})
+            mara = next(f["id"] for f in client.get("/api/world").json()["figures"] if f["name"] == "Mara")
+            made = client.post("/api/letters", json={"body": "Mara keeps the third key."}).json()
+            self.assertEqual(client.get(f"/api/letters/{made['id']}/known").json(), {"known": []})
+            client.post("/api/world/answers", json={"owner": mara, "key": "want", "question": "What does Mara want?", "body": "To be asked twice."})
+            known = client.get(f"/api/letters/{made['id']}/known").json()["known"]
+            self.assertEqual([(k["name"], k["said"]) for k in known], [("Mara", [{"question": "What does Mara want?", "body": "To be asked twice."}])])
+            fake = FakeModel(["Hm."])
+            self.addCleanup(fake.close)
+            client.post("/api/companion/connect", json={"enabled": True, "endpoint": fake.url, "model": "tiny-chat"})
+            client.post(f"/api/letters/{made['id']}/talk", json={"ask": "unsaid"})
+            self.assertIn("To be asked twice.", fake.requests[-1]["messages"][0]["content"])
+
+    def test_a_piece_with_a_new_place_in_it_reaches_world(self) -> None:
+        with Client(create_app(self.dir)) as client:
+            client.post("/api/letters/begin", json={"one": "Mara", "other": "Idris"})
+            world = lambda: client.get("/api/world").json()
+            made = client.post("/api/letters", json={"form": "letter", "sender": "Mara", "body": "We took the ferry to Corran and nobody spoke."}).json()
+            here = next(s for s in world()["stars"] if s["id"] == made["id"])
+            self.assertEqual((here["source"], len(here["figures"])), ("piece", 2))  # signed by one, sent to the other
+            self.assertEqual([(n["name"], n["kind"]) for n in world()["names"]], [("Corran", "place")])
+            self.assertEqual(client.post(f"/api/letters/{made['id']}/settle").json(), {"placed": [], "new": [{"name": "Corran", "kind": "place"}]})
+            # A place written on the page's own line needs no asking.
+            client.ask("PATCH", f"/api/letters/{made['id']}", json={"place": "Pell Harbour"})
+            self.assertEqual([p["name"] for p in client.post(f"/api/letters/{made['id']}/settle").json()["placed"]], ["Pell Harbour"])
+            pell = next(f for f in world()["figures"] if f["name"] == "Pell Harbour")
+            self.assertEqual([s["id"] for s in client.get(f"/api/world/figures/{pell['id']}").json()["stars"]], [made["id"]])
+            # Let go of, it stays gone; and World never changes the page or keeps a copy of it.
+            client.ask("PATCH", f"/api/world/figures/{pell['id']}", json={"gone": True})
+            self.assertEqual(client.post(f"/api/letters/{made['id']}/settle").json()["placed"], [])
+            self.assertEqual(client.ask("PATCH", f"/api/world/stars/{made['id']}", json={"body": "changed"}).status_code, 400)
+            client.ask("PATCH", f"/api/world/stars/{made['id']}", json={"gone": True})
+            self.assertIn("Corran", client.get(f"/api/letters/{made['id']}").json()["body"])
+            client.ask("PATCH", f"/api/letters/{made['id']}", json={"body": "We stayed at home.", "place": ""})
+            self.assertEqual(world()["names"], [])
+            client.ask("DELETE", f"/api/pieces/{made['id']}")
+            self.assertEqual(world()["stars"], [])
 
 
 if __name__ == "__main__":

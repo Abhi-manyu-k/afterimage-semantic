@@ -1,16 +1,17 @@
 // World: finding out who and what is in the scraps. One question at a time, answered in the writer's own words.
 import { openGather, initGather } from "./gather.js";
 import { Heavens } from "./heavens.js";
-import { Talk, talks } from "./talk.js";
+import { Talk, askFor, talks, wakeModel } from "./talk.js";
 import { startPiece } from "./letters.js";
 import { $, api, askText, attempt, esc, send, showToast, todayDate, unsaved } from "./util.js";
 
 const KIND = { person: "Person", place: "Place", thing: "Thing", law: "Way of this world" };
-const SOURCE = { obsidian: "From Obsidian", notes: "From Notes", file: "From a file", paste: "Pasted in", today: "From a morning page", written: "Written here", answer: "Your answer" };
+const SOURCE = { obsidian: "From Obsidian", notes: "From Notes", file: "From a file", paste: "Pasted in", today: "From a morning page", written: "Written here", answer: "Your answer", piece: "From your pieces" };
 const ASKS = [["unknown", "What don't I know yet?"], ["clash", "Do my notes disagree?"], ["whatif", "What if…"], ["scene", "Which moment is a scene?"]];
 
 let heavens;
 let goTo;
+let openSettings;
 let talk;
 let world = null;
 let step = null;
@@ -21,7 +22,7 @@ let turn = 0; // so a slow answer never lands on a newer question
 let reading = false;
 
 const open = () => document.body.dataset.room === "world";
-const connected = () => ["ready", "away", "waking"].includes(document.body.dataset.model);
+const connected = () => (document.body.dataset.model || "off") !== "off";
 const figure = (id) => world.figures.find((f) => f.id === id);
 
 // What was waved away stays away until tomorrow.
@@ -100,7 +101,7 @@ const TELL = {
     };
   },
   question: (s) => ({
-    ask: s.question, why: s.why, hint: "In your own words. A fragment is fine.",
+    ask: s.question, quote: s.quote ? `“${s.quote}”` : "", why: s.why, hint: "In your own words. A fragment is fine.",
     actions: [button("Keep it", keep, "primary keep"), button("Something else", skip, "plain"),
       button("Ask me differently", askDifferently, "plain echo"), button("Three what-ifs", whatIfs, "plain echo")],
   }),
@@ -134,6 +135,9 @@ const TELL = {
   }),
 };
 
+/** A question about one of their own lines means nothing without the line. */
+const inFull = (s) => (s.quote ? `“${s.quote}” ${s.question}` : s.question);
+
 function grow(box) { box.style.height = "auto"; box.style.height = `${box.scrollHeight}px`; }
 
 function skip() {
@@ -152,7 +156,7 @@ async function keep() {
   $("guide-actions").querySelectorAll("button").forEach((b) => (b.disabled = true));
   const made = await attempt(async () => (asked.kind === "new"
     ? { figure: (await send("POST", "/api/world/figures", { kind: asked.new_kind, name: body })).figure_id }
-    : { star: (await send("POST", "/api/world/answers", { owner: asked.owner, key: asked.question_key, question: asked.question, body })).star_id }));
+    : { star: (await send("POST", "/api/world/answers", { owner: asked.owner, key: asked.question_key, question: inFull(asked), body })).star_id }));
   if (!made) return $("guide-actions").querySelectorAll("button").forEach((b) => (b.disabled = false));
   localStorage.removeItem(key);
   box.value = "";
@@ -170,14 +174,11 @@ async function keep() {
 async function askDifferently() {
   const mine = ++turn;
   const usual = step;
-  const wait = $("guide-ask").textContent;
-  $("guide-ask").classList.add("thinking");
-  const got = await attempt(() => send("POST", "/api/world/ask", { owner: usual.owner, question: usual.question }));
-  $("guide-ask").classList.remove("thinking");
-  if (mine !== turn || step !== usual) return;
-  if (!got?.question) { $("guide-ask").textContent = wait; showToast("Your companion couldn't find another way to ask. Try again in a moment."); return; }
-  step = { ...usual, question: got.question };
+  const got = await askFor("/api/world/ask", { owner: usual.owner, question: inFull(usual) }, $("guide-ideas"), { again: askDifferently, settings: openSettings });
+  if (!got || mine !== turn || step !== usual) return;
+  step = { ...usual, question: got.question, quote: "" };
   $("guide-ask").textContent = got.question;
+  $("guide-quote").textContent = "";
   $("guide-why").textContent = "Asked by your companion, from your own notes.";
   $("guide-text").focus();
 }
@@ -186,14 +187,13 @@ async function whatIfs() {
   const mine = ++turn;
   const usual = step;
   const box = $("guide-ideas");
-  box.innerHTML = `<p class="said it waiting" aria-label="Thinking"></p>`;
-  const got = await attempt(() => send("POST", "/api/world/whatif", { owner: usual.owner, question: usual.question }));
-  if (mine !== turn || step !== usual) return;
-  if (!got?.ideas.length) { box.replaceChildren(); showToast("No what-ifs came back this time. Try again in a moment."); return; }
+  const got = await askFor("/api/world/whatif", { owner: usual.owner, question: inFull(usual) }, box, { again: whatIfs, settings: openSettings });
+  if (!got || mine !== turn || step !== usual) return;
   // Choosing one makes it the question. The answer is still the writer's.
   box.replaceChildren(...got.ideas.map((idea) => button(idea, () => {
-    step = { ...usual, question: idea };
+    step = { ...usual, question: idea, quote: "" };
     $("guide-ask").textContent = idea;
+    $("guide-quote").textContent = "";
     $("guide-why").textContent = "So, what then?";
     box.replaceChildren();
     $("guide-text").focus();
@@ -344,7 +344,7 @@ async function fillFigure() {
   }
   if (!d.answers.length) box.append(Object.assign(document.createElement("p"), { className: "known-none", textContent: kind === "story" ? "Each time you work out a little more of the story, the moon grows." : d.stars.length ? "Nothing decided yet. Here is what your notes already say." : "Nothing yet. The question under the stars is a place to begin." }));
   if (d.stars.length) {
-    box.append(heading(kind === "story" ? "Around it" : "In your scraps"));
+    box.append(heading(kind === "story" ? "Around it" : "Where it comes up"));
     const add = (s) => {
       const b = document.createElement("button");
       Object.assign(b, { type: "button", className: "scrap", onclick: () => attempt(() => openStar(s.id)) });
@@ -376,6 +376,7 @@ async function fillFigure() {
 function tab(name) {
   $("world-side").dataset.tab = name;
   for (const b of $("side-tabs").children) b.setAttribute("aria-selected", String(b.value === name));
+  if (name === "talk" && connected()) wakeModel();
   if (name === "talk") attempt(async () => { talk.show((await api(`/api/world/figures/${subject}/talk`)).messages); if (connected()) talk.input.focus(); });
 }
 
@@ -396,6 +397,7 @@ export async function openStar(id) {
   await saveKnown();
   const star = await api(`/api/world/stars/${id}`);
   if (star.owner) return openFigure(star.owner);
+  const page = star.source === "piece"; // a page of the book is read here and changed where it lives
   subject = "";
   shownStar = id;
   openSide("star");
@@ -404,7 +406,7 @@ export async function openStar(id) {
   $("world-side").dataset.kind = "haze";
   $("star-source").textContent = SOURCE[star.source] || "";
   $("star-title").textContent = star.title;
-  $("star-body").replaceChildren(editable(id, star.body, "This scrap"));
+  $("star-body").replaceChildren(page ? Object.assign(document.createElement("p"), { className: "star-page", textContent: star.body, dir: "auto" }) : editable(id, star.body, "This scrap"));
   $("star-about").replaceChildren(...world.figures.filter((f) => f.kind !== "story").map((f) => {
     const b = Object.assign(document.createElement("button"), { type: "button", textContent: f.name, dir: "auto" });
     b.dataset.kind = f.kind;
@@ -417,8 +419,9 @@ export async function openStar(id) {
     });
     return b;
   }), Object.assign(document.createElement("button"), { type: "button", className: "add", textContent: "Someone new…", onclick: () => nameSomething(id) }));
-  $("star-scene").onclick = () => writeScene("", { title: star.title, body: star.body });
-  $("star-scene").textContent = world.letters ? "Make it a piece" : "Open as a page in the book";
+  $("star-scene").onclick = () => (page ? goTo(world.letters ? "letters" : "book", id) : writeScene("", { title: star.title, body: star.body }));
+  $("star-scene").textContent = page ? "Open the page" : world.letters ? "Make it a piece" : "Open as a page in the book";
+  $("star-remove").classList.toggle("hidden", page);
   $("star-remove").onclick = () => attempt(() => removeStar(id));
 }
 
@@ -505,8 +508,9 @@ export function talkInWorld() {
   attempt(async () => { if (!subject) await openFigure(step?.owner || "story"); tab($("world-side").dataset.tab === "talk" ? "know" : "talk"); });
 }
 
-export function initWorld({ sky, openSettings, goTo: go }) {
+export function initWorld({ sky, openSettings: settings, goTo: go }) {
   goTo = go;
+  openSettings = settings;
   heavens = new Heavens({
     canvas: $("heavens"), labels: $("world-names"), sky,
     onStar: (id) => attempt(() => openStar(id)),

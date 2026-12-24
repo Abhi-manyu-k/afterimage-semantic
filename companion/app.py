@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__
+from . import __version__, keeper
 from .ambiguity import check_both_ways
 from .config import DEFAULT_PROJECT_NAME, LOOPBACK_HOSTS, get_data_dir, sanitize_project_name, validate_loopback_url
 from .daily_api import add_daily_routes
@@ -31,7 +31,7 @@ from .learning import (
 )
 from .keeper import ModelKeeper
 from .listener import Listener
-from .llm import LocalLLMClient
+from .llm import READS, READS_SMALL, LocalLLMClient
 from .models import (
     BlindCompareRequest,
     ChapterCreate,
@@ -54,6 +54,7 @@ from .models import (
     SurpriseRequest,
 )
 from .recompute import RecomputeEngine
+from .safety import copy_before_update
 from .surprise import apply_connection_action, blind_compare, find_surprise, list_connections
 from .world import World
 from .letters_api import add_letter_routes
@@ -75,9 +76,13 @@ class AppContext:
 
     def __init__(self, data_dir: Path | str | None = None, project_name: str = DEFAULT_PROJECT_NAME):
         self.data_dir = get_data_dir(data_dir)
+        copy_before_update(self.data_dir, __version__)
         self.journal = Journal(self.data_dir)
         self.journal.daily_backup()
-        self.keeper = ModelKeeper()
+        self.keeper = ModelKeeper(self.data_dir)
+        # On a small computer the model is given less to hold in mind, and gives its memory back sooner.
+        self.small = keeper.small()
+        self.keeper.reads, self.keeper.keep = (READS_SMALL, "10m") if self.small else (READS, "2h")
         self.listener = Listener(self.data_dir)
         self.select_project(project_name)
 
@@ -96,7 +101,14 @@ class AppContext:
         except ValueError:
             endpoint = "http://127.0.0.1:1234/v1"
         self.llm = LocalLLMClient(endpoint=endpoint, model=settings.get("llm_model") or "")
-        self.llm.hold = bool(self.journal.settings()["llm_with_app"])
+        self.llm.reads, self.llm.keep = self.keeper.reads, self.keeper.keep
+        self.look_after_model()
+
+    def look_after_model(self) -> None:
+        """Whether Afterimage wakes the model and puts it away, or leaves that to the writer."""
+        with_app = bool(self.journal.settings()["llm_with_app"])
+        self.llm.hold = with_app
+        self.llm.before = (lambda: self.keeper.until_ready(self.llm.endpoint, self.llm.preferred_model)) if with_app else None
 
     def share_model_settings(self) -> None:
         """The local model is connected once for the whole app; projects follow that choice."""
@@ -117,12 +129,15 @@ class AppContext:
         settings = self.journal.settings()
         self.llm.set_endpoint(settings["llm_endpoint"], settings["llm_model"])
 
-    def wake_model(self) -> bool:
-        """Start the connected model's app if it isn't running. Called when the app opens, never by tests."""
+    def wake_model(self, load: bool | None = None) -> bool:
+        """Start the connected model's app if it isn't running. Called when the app opens, never by tests.
+
+        On a small computer the model itself stays out of memory until somebody wants to talk to it, so that opening the
+        app to write isn't slowed down by it."""
         settings = self.journal.settings()
         if not (settings["llm_enabled"] and settings["llm_with_app"]):
             return False
-        return self.keeper.wake(settings["llm_endpoint"], settings["llm_model"])
+        return self.keeper.wake(settings["llm_endpoint"], settings["llm_model"], load=not self.small if load is None else load)
 
     def active_llm(self) -> LocalLLMClient | None:
         return self.llm if bool(self.db.get_settings().get("llm_enabled", False)) else None

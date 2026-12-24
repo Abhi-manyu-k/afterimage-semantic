@@ -337,7 +337,11 @@ export function picture(canvas, words) {
   else { ctx.fillStyle = gradientFor(sky, light).match(/#\w{6}/)[0]; ctx.fillRect(0, 0, w, h); }
 }
 
-/** The living backdrop: eases toward its light, drifts slowly, and rests when nobody is looking. */
+const DRIFTS = 9000; // how long the clouds move after you arrive somewhere
+const VISIBLE = 0.009; // the smallest change of light anyone could see
+
+/** The living backdrop. It drifts for a moment when you arrive, then holds still. While the companion is reading it is
+ *  entirely still: a model and a moving sky would be fighting over the same small graphics chip. */
 export class LiveSky {
   constructor(canvas) {
     this.canvas = canvas;
@@ -350,20 +354,27 @@ export class LiveSky {
     this.still = matchMedia("(prefers-reduced-motion: reduce)");
     this.last = 0;
     this.time = 0;
+    this.until = 0;
     this.up = { ...LEVEL };
     this.tiltTo = 0;
     this.moonTo = 0;
     addEventListener("resize", () => this.wake());
-    addEventListener("focus", () => this.wake());
     document.addEventListener("visibilitychange", () => this.wake());
     canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
     canvas.addEventListener("webglcontextrestored", () => { this.painter = new SkyPainter(canvas); this.wake(); });
   }
 
-  setDate(date) { this.sky = skyFor(date); this.wake(); }
+  setDate(date) { const next = skyFor(date); if (JSON.stringify(next) === JSON.stringify(this.sky)) return; this.sky = next; this.wake(); }
+
+  /** Let the clouds move for a while. */
+  drift() { this.until = performance.now() + DRIFTS; this.wake(); }
 
   setLight(value, { seconds = 0 } = {}) {
+    if (Math.abs(value - this.target) < 0.0001) return;
     this.target = value;
+    // Typing brightens the sky by less than an eye can follow. It is repainted when there is something to see.
+    if (Math.abs(value - this.light) < VISIBLE) return;
+    if (Math.abs(value - this.light) < 0.03) this.light = value;
     if (!seconds || this.still.matches) this.light = value;
     this.speed = seconds ? Math.max(0.02, Math.abs(value - this.light) / seconds) : 1;
     this.wake();
@@ -389,7 +400,7 @@ export class LiveSky {
     this.wake();
   }
 
-  show(on) { this.shown = on; this.canvas.hidden = !on; if (on) this.wake(); }
+  show(on) { this.shown = on; this.canvas.hidden = !on; if (on) this.drift(); }
 
   wake() { this.dirty = true; if (!this.frame) this.frame = requestAnimationFrame((t) => this.tick(t)); }
 
@@ -397,8 +408,9 @@ export class LiveSky {
     this.frame = 0;
     if (!this.sky || !this.shown || document.hidden) return;
     const looking = Math.abs(this.tiltTo - this.up.tilt) > 0.001 || Math.abs(this.moonTo - this.up.moon) > 0.001;
-    const moving = looking || Math.abs(this.target - this.light) > 0.0005;
-    const drifting = document.hasFocus() && !this.still.matches;
+    const moving = looking || Math.abs(this.target - this.light) >= VISIBLE;
+    const left = this.until - now;
+    const drifting = left > 0 && document.hasFocus() && !this.still.matches && !document.body.classList.contains("asking");
     const gap = now - this.last;
     if (this.dirty || gap >= (looking ? 0 : moving ? 30 : 120)) {
       const step = Math.min(gap, 150) / 1000;
@@ -406,7 +418,7 @@ export class LiveSky {
       if (Math.abs(this.tiltTo - this.up.tilt) <= 0.001) this.up.tilt = this.tiltTo;
       this.up.moon += (this.moonTo - this.up.moon) * (1 - Math.exp(-step * 1.1));
       this.light += Math.sign(this.target - this.light) * Math.min(Math.abs(this.target - this.light), this.speed * step);
-      if (drifting) this.time += step;
+      if (drifting) this.time += step * Math.min(1, left / 3000); // slows to a stop, so nobody sees it end
       this.paint();
       this.last = now;
       this.dirty = false;

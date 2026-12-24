@@ -21,7 +21,7 @@ from companion.db import CompanionDB
 from companion.io_formats import export_lossless_json, import_lossless_json
 from companion.llm import READS, LocalLLMClient
 from companion.tests.test_daily import Client, FakeModel
-from companion.world import KINDS, QUESTIONS, STORY, World, find_names
+from companion.world import KINDS, QUESTIONS, STORY, World, find_names, find_places
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -100,7 +100,36 @@ class WorldTest(Base):
         self.assertIn("scene", kinds)
         self.assertIn("loose", kinds)
         self.assertEqual(w.state()["story"]["answered"], len(QUESTIONS[STORY]))
-        self.assertEqual(w.next_step(focus=oona)["kind"], "rest")
+        # Asked to go on about one person, it does, until there really is nothing left.
+        for _ in range(40):
+            step = w.next_step(focus=oona)
+            if step["kind"] == "rest":
+                break
+            w.answer(oona, step["question_key"], step["question"], step["key"])
+        self.assertEqual(step["kind"], "rest")
+
+    def test_questions_start_from_the_writers_own_lines_and_do_not_repeat(self) -> None:
+        w = self.world("Oona had stopped counting the bells years ago.", "Pell left the lamp on for somebody else.")
+        for name in ("Oona", "Pell", "Idris"):
+            w.add_figure("person", name)
+        asked, skip = [], []
+        for _ in range(14):
+            step = w.next_step(skip=skip)
+            skip.append(step["key"])
+            if step["kind"] == "question" and step["owner"] != STORY:
+                asked.append(step)
+        quoted = {s["quote"] for s in asked if s.get("quote")}
+        self.assertEqual(quoted, {"Oona had stopped counting the bells years ago.", "Pell left the lamp on for somebody else."})
+        plain = [s["question_key"] for s in asked if not s.get("quote")]
+        self.assertGreater(len(plain), 4)
+        self.assertEqual(len(plain), len(set(plain)), "the same question was asked about two people")
+        self.assertGreater(len({s["owner"] for s in asked[:5]}), 1)
+
+    def test_a_place_is_noticed_the_first_time_it_is_used_as_one(self) -> None:
+        self.assertEqual(find_places(["The ferry to Corran was late. In March it rained in Pell Harbour. She stood in Idris’s kitchen and spoke in English."]),
+                         {"Corran": 1, "Pell Harbour": 1})
+        w = self.world("We took the ferry to Corran.")
+        self.assertEqual([(c["name"], c["kind"]) for c in w.state()["names"]], [("Corran", "place")])
 
     def test_every_question_can_be_asked(self) -> None:
         w = self.world()

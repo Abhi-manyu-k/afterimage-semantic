@@ -70,6 +70,14 @@ QUESTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("keep", "What does {name} keep that anyone else would throw away?", "An object can carry a history so you don't have to explain it."),
         ("owe", "Who does {name} owe, and who owes {name}?", "Debts tie people together. They give a story its knots."),
         ("line", "What would {name} never do? What would make them do it?", "Many stories are the road from the first answer to the second."),
+        ("wrong", "What is {name} wrong about, and sure of?", "A mistake somebody believes in will carry a whole chapter."),
+        ("good", "What is {name} better at than they let on?", "Readers love someone who is good at something."),
+        ("room", "How does a room change when {name} walks in?", "You learn a person from what they do to other people."),
+        ("child", "What did {name} believe at nine years old?", "Whatever it was, some of it is still in there."),
+        ("angry", "What small thing makes {name} angrier than it should?", "It is never about the small thing."),
+        ("last", "Who did {name} last lie to, and was it kind?", "Not every lie is a bad one. The kind ones say more."),
+        ("hands", "What do {name}'s hands look like, and what have they been doing?", "Work and worry both show there first."),
+        ("miss", "What does {name} miss and pretend not to?", "Pretending is an action. You can write it."),
     ),
     "place": (
         ("hear", "Close your eyes in {name}. What do you hear before you see anything?", "Sound puts a reader inside a place faster than a view does."),
@@ -78,18 +86,28 @@ QUESTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("hour", "What is {name} like at its worst hour?", "You know a place when you know when to avoid it."),
         ("usual", "What is ordinary in {name} that would shock a visitor?", "What nobody explains is what makes a world feel real."),
         ("leave", "What does it cost to leave {name}?", "If leaving is easy, nothing there can trap anyone."),
+        ("smell", "What does {name} smell of, and when is it strongest?", "A smell brings a place back faster than its name does."),
+        ("gone", "What used to be in {name} and isn't now?", "People give directions by things that are gone."),
+        ("name", "What do the people who live there call {name}?", "The name on the map is for visitors."),
+        ("arrive", "What is the first thing you'd do on arriving in {name}?", "A place starts with what your body wants there."),
+        ("keeper", "Who opens {name} in the morning, and who shuts it at night?", "Somebody always does. They know everything."),
+        ("small", "What is the smallest thing you'd miss about {name}?", "The monument is for other people."),
     ),
     "thing": (
         ("close", "Hold {name} up close. What do you see that nobody else has noticed?", "One exact detail makes an object real."),
         ("before", "Who had {name} before, and how did it change hands?", "Objects travel. Their route is a story already."),
         ("lose", "What happens if {name} is lost?", "If the answer is nothing, it's scenery. If it's something, it's plot."),
         ("wrong", "Who has the wrong idea about {name}?", "Two people who see one object differently are already in a scene."),
+        ("kept", "Where is {name} kept, and who knows?", "A hiding place says who isn't trusted."),
+        ("worth", "What would someone give for {name}, and what is it worth?", "The gap between the two is a story."),
+        ("mark", "What has time done to {name}?", "Damage is a record of what happened."),
     ),
     "law": (
         ("who", "“{name}” Who does this protect, and who pays for it?", "Every rule of a world has a winner."),
         ("break", "What happens to someone who breaks it?", "A rule matters once we have seen it broken."),
         ("child", "How would a child here learn it?", "This gives you a scene instead of an explanation."),
         ("edge", "Where does it stop being true?", "Stories like to live at the edge of a rule."),
+        ("old", "Who remembers when it wasn't so?", "Everything unspoken started somewhere."),
     ),
     STORY: (
         ("image", "What picture do you keep returning to?", "Most books start as one image that won't leave. You don't have to know why yet."),
@@ -99,6 +117,32 @@ QUESTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("still", "What happens if nobody does anything?", "This is the clock. It tells you why the story happens now."),
         ("turn", "What happens that can't be undone?", "Somewhere near the middle, a door closes behind them."),
         ("last", "When the last page closes, what should the reader still be holding?", "An ending is a feeling before it is an event."),
+    ),
+}
+
+# How many answers it takes before someone is well known. The guide stops asking about them then, unless it is asked to go on.
+ENOUGH = {"person": 8, "place": 6, "thing": 4, "law": 4, STORY: len(QUESTIONS[STORY])}
+
+# Asked under a line the writer already wrote. These come first: a question about your own sentence is never the same twice.
+OWN_LINE: dict[str, tuple[tuple[str, str], ...]] = {
+    "person": (
+        ("What happened just before that?", "The moment before is often the better scene."),
+        ("What did {name} leave out?", "What somebody leaves out is where a reader leans in."),
+        ("Who else was there, and how would they tell it?", "Two people never remember the same afternoon."),
+        ("Is that the truth, or is it what {name} tells people?", "Both answers are useful. They make different books."),
+        ("How long has it been like that?", "Everything that is usual had a first time."),
+        ("What would have to happen for that to change?", "That is one way to find out what your story is waiting for."),
+    ),
+    "place": (
+        ("What was there before?", "Places remember. So do the people who live in them."),
+        ("Who would notice first if it were gone?", "That person belongs in this book."),
+        ("What can you hear from there?", "Sound puts a reader inside a place faster than a view does."),
+        ("Who isn't allowed there?", "A place comes alive when it treats people differently."),
+    ),
+    "thing": (
+        ("Where is it now?", "Objects travel. Their route is a story already."),
+        ("Who had it first?", "It has seen more of this than anyone else."),
+        ("What would it give away, if someone looked closely?", "One exact detail makes an object real."),
     ),
 }
 
@@ -178,6 +222,28 @@ def find_names(texts: list[str], hints: list[list[str]] | None = None) -> list[t
     return sorted(((n, len(where)) for n, where in kept.items()), key=lambda item: (-item[1], -total[item[0]], item[0]))
 
 
+_USUAL = re.compile(r"\b(?:always|never|every|still|used to|years|usually|often|stopped|no longer|keeps?|sometimes)\b", re.I)
+_INTO = re.compile(
+    r"\b(?:in|at|near|through|outside|across|around|towards?|beyond|leaving|left|reach(?:ed|ing)?|visit(?:ed|ing)?|"
+    r"(?:train|bus|flight|ferry|boat|road|way|walk|walked|went|go|goes|going|gone|came|come|coming|back|home|moved?|moving|drive|drove|fly|flew|flying|"
+    r"travel(?:led|ed|ling|ing)?|trip|return(?:ed|ing)?|sail(?:ed|ing)?|arriv(?:ed|ing)) (?:back )?(?:to|from|for|in|at))\s+(?:the\s+|old\s+)*$"
+)
+
+
+def find_places(texts: list[str]) -> dict[str, int]:
+    """Names that are used the way a place is: "the ferry to Corran", "a room in Port Sela". Once is enough."""
+    seen: dict[str, set[int]] = defaultdict(set)
+    for i, text in enumerate(texts):
+        flat = " ".join(text.split())
+        for m in _CAPITAL.finditer(flat):
+            name = m.group(0)
+            if name.casefold().split()[0] in _NOT_NAMES or name.isupper() or re.search(r"[’']s$", name) or flat[m.end():m.end() + 2] in ("’s", "'s"):
+                continue
+            if _INTO.search(flat[max(0, m.start() - 48):m.start()]):
+                seen[name].add(i)
+    return {name: len(where) for name, where in seen.items()}
+
+
 class World:
     def __init__(self, db: CompanionDB):
         self.db = db
@@ -191,13 +257,34 @@ class World:
             rows = conn.execute("SELECT * FROM world_stars WHERE deleted_at IS NULL ORDER BY created_at, rowid").fetchall()
         return [{**dict(r), "hints": json.loads(r["hints_json"])} for r in rows]
 
+    def pieces(self) -> list[dict[str, Any]]:
+        """The book's own pages, seen from here. Nothing is copied: change the page and the sky changes with it."""
+        out = []
+        for p in self.db.list_pieces(epistemic_layer="manuscript"):
+            body = (p["body"] or "").strip()
+            where = " ".join((p["city"] or "").split())
+            if body or where:
+                out.append({
+                    "star_id": p["piece_id"], "body": body, "title": p["title"] or p["subject"] or "", "source": "piece", "source_ref": "",
+                    "hints": [where] if 1 < len(where) <= 48 else [], "owner_id": "", "question_key": "", "question": "",
+                    "fingerprint": fingerprint(body) if body else "", "created_at": p["created_at"], "updated_at": p["updated_at"], "deleted_at": None,
+                    "also": "\n".join(x for x in (where, p["displayed_sender"], p["addressee"]) if x),
+                })
+        return out
+
+    def scraps(self) -> list[dict[str, Any]]:
+        """Everything there is to go on: what was brought in or said here, and every page of the book."""
+        stars = self.stars()
+        here = {s["fingerprint"] for s in stars if s["fingerprint"]}
+        return stars + [p for p in self.pieces() if p["fingerprint"] not in here]
+
     def figures(self) -> list[dict[str, Any]]:
         with self.db.read() as conn:
             rows = conn.execute("SELECT * FROM world_figures WHERE deleted_at IS NULL ORDER BY created_at, rowid").fetchall()
         return [{**dict(r), "aliases": json.loads(r["aliases_json"])} for r in rows]
 
     def star(self, star_id: str) -> dict[str, Any]:
-        for star in self.stars():
+        for star in self.scraps():
             if star["star_id"] == star_id:
                 return star
         raise KeyError(star_id)
@@ -217,7 +304,7 @@ class World:
         patterns = [(f["figure_id"], [mentions(n) for n in (f["name"], *f["aliases"]) if n and f["kind"] != "law"]) for f in figures]
         out = {}
         for star in stars:
-            text = f"{star['title']}\n{star['body']}"
+            text = f"{star['title']}\n{star['body']}\n{star.get('also', '')}"
             here = []
             for figure_id, names in patterns:
                 state = chosen.get((star["star_id"], figure_id))
@@ -234,6 +321,13 @@ class World:
         dismissed = {n.casefold() for n, r in known.items() if r["status"] == "no"}
         texts = [s["body"] for s in stars]
         found = dict(find_names(texts, [s["hints"] for s in stars]))
+        places = {h for s in stars if s["source"] == "piece" for h in s["hints"]}
+        for name, count in find_places(texts).items():
+            if name not in found and not any(set(name.split()) & set(other.split()) for other in found):
+                found[name] = count
+                places.add(name)
+            elif name in found and count * 2 > found[name]:
+                places.add(name)
         for name, row in known.items():
             if row["status"] == "found" and name not in found:
                 found[name] = sum(1 for t in texts if mentions(name).search(t))
@@ -241,7 +335,7 @@ class World:
         for name, count in found.items():
             if not count or name.casefold() in taken or name.casefold() in dismissed:
                 continue
-            out.append({"name": name, "count": count, "kind": known.get(name, {}).get("kind", ""), "line": self.line_with(name, texts)})
+            out.append({"name": name, "count": count, "kind": known.get(name, {}).get("kind", "") or ("place" if name in places else ""), "line": self.line_with(name, texts)})
         return sorted(out, key=lambda c: (-c["count"], c["name"]))[:40]
 
     @staticmethod
@@ -256,7 +350,7 @@ class World:
         return best if len(best) <= 220 else best[:217].rstrip() + "…"
 
     def state(self) -> dict[str, Any]:
-        stars, figures = self.stars(), self.figures()
+        stars, figures = self.scraps(), self.figures()
         links = self.linked(stars, figures)
         answered = Counter(s["owner_id"] for s in stars if s["question_key"])
         return {
@@ -270,7 +364,7 @@ class World:
                 for s in stars
             ],
             "figures": [
-                {"id": f["figure_id"], "kind": f["kind"], "name": f["name"], "answered": answered[f["figure_id"]], "questions": len(QUESTIONS[f["kind"]])}
+                {"id": f["figure_id"], "kind": f["kind"], "name": f["name"], "answered": min(answered[f["figure_id"]], ENOUGH[f["kind"]]), "questions": ENOUGH[f["kind"]]}
                 for f in figures
             ],
             "story": {"answered": len({s["question_key"] for s in stars if s["owner_id"] == STORY and s["question_key"]}), "questions": len(QUESTIONS[STORY])},
@@ -280,7 +374,7 @@ class World:
     def dossier(self, figure_id: str) -> dict[str, Any]:
         """All the writer has said about one figure, in their own words."""
         figure = self.figure(figure_id)
-        stars, figures = self.stars(), self.figures()
+        stars, figures = self.scraps(), self.figures()
         links = self.linked(stars, figures)
         names = {f["figure_id"]: f["name"] for f in figures}
         answers = [s for s in stars if s["owner_id"] == figure_id and s["question_key"]]
@@ -313,8 +407,9 @@ class World:
 
     def next_step(self, focus: str = "", skip: list[str] | None = None, has_scenes: bool = False) -> dict[str, Any]:
         """The one thing most worth doing now. Steps the writer has waved away are passed over."""
-        stars, figures = self.stars(), self.figures()
+        stars, figures = self.scraps(), self.figures()
         waved = set(skip or [])
+        links = self.linked(stars, figures)
         if not stars and not figures:
             return {"kind": "gather", "key": "gather"}
         done: dict[str, dict[str, str]] = defaultdict(dict)
@@ -325,20 +420,60 @@ class World:
         places = [f for f in figures if f["kind"] == "place"]
         steps: list[tuple[float, dict[str, Any]]] = []
 
-        def ask(owner: str, kind: str, name: str, base: float, fall: float) -> None:
-            left = [q for q in QUESTIONS[kind] if q[0] not in done[owner]]
+        asked_of = Counter(key for owner in done for key in done[owner])
+
+        def ask(owner: str, kind: str, name: str, base: float, fall: float, turn: int = 0) -> None:
+            if not focus and len(done[owner]) >= ENOUGH[kind]:
+                return
+            # Two people are never walked through the same questions in the same order.
+            bank = QUESTIONS[kind]
+            shift = 0 if kind == STORY else turn * 3 % len(bank)
+            left = [q for q in (*bank[shift:], *bank[:shift]) if q[0] not in done[owner]]
+            left = [q for q in left if f"{owner}:{q[0]}" not in waved]
+            left.sort(key=lambda q: asked_of[q[0]] if kind != STORY else 0)
+            passed = sum(k.startswith(f"{owner}:") for k in waved)
+            so_far = len(done[owner]) + passed
+            if not focus:
+                base -= 4 * passed  # waved away twice: time to ask about somebody else
+            step = {"kind": "question", "owner": owner, "about": name, "owner_kind": kind}
             for i, (key, text, why) in enumerate(left):
                 steps.append((base - fall * len(done[owner]) - i * 0.4 - (i > 0) * 25, {
-                    "kind": "question", "key": f"{owner}:{key}", "owner": owner, "about": name, "owner_kind": kind,
-                    "question_key": key, "question": text.format(name=name), "why": why,
+                    **step, "key": f"{owner}:{key}", "question_key": key, "question": text.replace("{name}", name), "why": why,
                 }))
+            # Every other question starts from a line of their own.
+            for i, (key, line, text, why) in enumerate(own_lines(owner, kind, name)):
+                steps.append((base - fall * len(done[owner]) + (0.3 if so_far % 2 == 0 else -0.3) - i * 0.4 - (i > 0) * 25, {
+                    **step, "key": f"{owner}:{key}", "question_key": key, "question": text.replace("{name}", name), "why": why, "quote": line,
+                }))
+
+        def own_lines(owner: str, kind: str, name: str) -> list[tuple[str, str, str, str]]:
+            if kind not in OWN_LINE:
+                return []
+            figure = next(f for f in figures if f["figure_id"] == owner)
+            called = [mentions(n) for n in (figure["name"], *figure["aliases"]) if n]
+            found = []
+            for star in reversed(stars):
+                if star["question_key"] or owner not in links[star["star_id"]]:
+                    continue
+                for sentence, _, _ in split_sentences_with_spans(star["body"]):
+                    line = " ".join(sentence.split())
+                    key = f"own-{fingerprint(line)[:10]}"
+                    if 5 <= len(line.split()) <= 26 and any(p.search(line) for p in called) and key not in done[owner] and f"{owner}:{key}" not in waved:
+                        fits = OWN_LINE[kind] if kind != "person" or _USUAL.search(line) else OWN_LINE[kind][:4]
+                        text, why = fits[int(fingerprint(line)[10:14], 16) % len(fits)]
+                        found.append((key, line, text, why))
+                if len(found) >= 8:
+                    break
+            return found
 
         if focus:
             figure = self.figure(focus)
             ask(focus, figure["kind"], figure["name"], 100, 0)
         else:
+            turns: Counter[str] = Counter()
             for f in figures:
-                ask(f["figure_id"], f["kind"], f["name"], {"person": 72, "place": 66, "thing": 58, "law": 60}[f["kind"]], 9)
+                ask(f["figure_id"], f["kind"], f["name"], {"person": 72, "place": 66, "thing": 58, "law": 60}[f["kind"]], 9, turns[f["kind"]])
+                turns[f["kind"]] += 1
             if people:
                 ask(STORY, STORY, "your story", 69, 8)
             for i, c in enumerate(self.candidates(stars, figures)[:12]):
@@ -352,9 +487,8 @@ class World:
             if people and places and not any(f["kind"] == "law" for f in figures):
                 steps.append((56, {"kind": "new", "key": "new:law", "new_kind": "law", "question": "What does everyone in this world know, and nobody say?",
                                    "why": "Every world runs on something unspoken, whether it has dragons or a housing board."}))
-            links = self.linked(stars, figures)
             if figures:
-                loose = sorted((s for s in stars if not links[s["star_id"]] and not s["owner_id"]), key=lambda s: -min(len(s["body"]), 600))
+                loose = sorted((s for s in stars if s["source"] != "piece" and not links[s["star_id"]] and not s["owner_id"]), key=lambda s: -min(len(s["body"]), 600))
                 for i, s in enumerate(loose[:6]):
                     steps.append((52 - i * 3, {"kind": "loose", "key": f"loose:{s['star_id']}", "star_id": s["star_id"], "title": s["title"], "body": s["body"][:420]}))
             ready = [p for p in people if len(done[p["figure_id"]]) >= 2]
@@ -410,7 +544,8 @@ class World:
         return self.add_stars([{"body": body, "source": "answer", "owner_id": owner_id, "question_key": key, "question": question}])[0][0]
 
     def edit_star(self, star_id: str, body: str) -> None:
-        self.star(star_id)
+        if self.star(star_id)["source"] == "piece":
+            raise ValueError("That is a page of the book. Open it to change it.")
         with self.db.transaction() as conn:
             conn.execute("UPDATE world_stars SET body=?, fingerprint=?, updated_at=? WHERE star_id=?", (body.strip(), fingerprint(body), utc_now(), star_id))
 
@@ -460,6 +595,42 @@ class World:
                 (name, kind, status, utc_now()),
             )
 
+    # While writing ---------------------------------------------------------
+
+    def on_page(self, piece_id: str) -> list[dict[str, Any]]:
+        """Who and what a page is about, with what the writer has already worked out about each. Only where there is something."""
+        stars, figures = self.scraps(), self.figures()
+        page = next((p for p in self.pieces() if p["star_id"] == piece_id), None)
+        if page is None:
+            return []
+        here = self.linked([page], figures)[piece_id]
+        out = []
+        for f in figures:
+            if f["figure_id"] not in here:
+                continue
+            said = [{"question": s["question"], "body": s["body"]} for s in reversed(stars) if s["owner_id"] == f["figure_id"] and s["question_key"]]
+            if said:
+                out.append({"id": f["figure_id"], "name": f["name"], "kind": f["kind"], "said": said})
+        return out
+
+    def settle(self, piece_id: str) -> dict[str, Any]:
+        """A page has just been put down. A place the writer named on its line joins the world; names only used in the
+        text are pointed out, once each, and left for the writer to decide."""
+        page = next((p for p in self.pieces() if p["star_id"] == piece_id), None)
+        if page is None:
+            return {"placed": [], "new": []}
+        with self.db.read() as conn:
+            gone = {r["name"].casefold() for r in conn.execute("SELECT name FROM world_figures")}
+            gone |= {r["name"].casefold() for r in conn.execute("SELECT name FROM world_names WHERE status='no'")}
+        placed = []
+        for where in page["hints"]:
+            if where.casefold() not in gone:
+                placed.append({"id": self.add_figure("place", where), "name": where})
+        stars, figures = self.scraps(), self.figures()
+        text = f"{page['title']}\n{page['body']}"
+        new = [{"name": c["name"], "kind": c["kind"]} for c in self.candidates(stars, figures) if mentions(c["name"]).search(text) and (c["kind"] == "place" or c["count"] > 1)]
+        return {"placed": placed, "new": new[:3]}
+
     def export_markdown(self) -> str:
         titles = {"person": "People", "place": "Places", "thing": "Things", "law": "Ways of this world"}
         out = [f"# The world of {self.db.project_name}", ""]
@@ -469,7 +640,7 @@ class World:
             out.extend([heading, ""])
             for a in d["answers"]:
                 out.extend([f"*{a['question']}*", "", a["body"], ""])
-            for s in d["stars"]:
+            for s in (s for s in d["stars"] if s["source"] != "piece"):
                 out.extend(["> " + s["body"].replace("\n", "\n> "), ""])
 
         if any(s["owner_id"] == STORY for s in self.stars()):

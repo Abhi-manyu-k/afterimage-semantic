@@ -9,6 +9,7 @@ const RIVER = { x: 0.896, y: 0.444, off: 0.02 };
 const LINES = 14;
 const GUIDE = 262; // pixels at the bottom that belong to the question
 const REST = { x: 0, y: 0, z: 1 };
+const SHINES = 8000; // how long the stars twinkle after the last thing you did
 
 function sprite([r, g, b], spikes = false) {
   const size = 192;
@@ -82,11 +83,19 @@ export class Heavens {
     this.meteors = [];
     this.lively = 0;
     addEventListener("resize", () => { if (this.shown) { this.arrange(); this.aim(); } });
-    canvas.addEventListener("pointermove", (e) => this.point(e));
+    canvas.addEventListener("pointermove", (e) => { this.point(e); this.wake(); });
     canvas.addEventListener("pointerleave", () => this.hover(null));
-    canvas.addEventListener("pointerdown", (e) => { this.drag = { x: e.clientX, y: e.clientY, cx: this.camTo.x, cy: this.camTo.y, far: false }; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener("pointerdown", (e) => { this.wake(); this.drag = { x: e.clientX, y: e.clientY, cx: this.camTo.x, cy: this.camTo.y, far: false }; canvas.setPointerCapture(e.pointerId); });
     canvas.addEventListener("pointerup", (e) => this.release(e));
-    canvas.addEventListener("wheel", (e) => { e.preventDefault(); this.zoom(e); }, { passive: false });
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); this.zoom(e); this.wake(); }, { passive: false });
+    document.addEventListener("visibilitychange", () => this.wake());
+    new MutationObserver(() => this.wake()).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  }
+
+  /** Draw for a little while longer. Nothing is drawn for a sky that nobody is touching. */
+  wake(ms = SHINES) {
+    this.awake = Math.max(this.awake || 0, performance.now() + ms);
+    if (this.shown && !this.frame) { this.last = Math.min(this.last ?? 0, performance.now() - 16); this.frame = requestAnimationFrame((t) => this.tick(t)); }
   }
 
   get still() { return this.sky.still.matches; }
@@ -97,7 +106,7 @@ export class Heavens {
 
   show(on) {
     this.shown = on;
-    if (on) { this.last = performance.now(); if (!this.frame) this.frame = requestAnimationFrame((t) => this.tick(t)); }
+    if (on) { this.last = performance.now(); this.wake(); }
     else { cancelAnimationFrame(this.frame); this.frame = 0; Object.assign(this.cam, REST); Object.assign(this.camTo, REST); this.focused = null; this.sky.follow(0, 0, 1, 0.15, 0.74); }
   }
 
@@ -108,6 +117,7 @@ export class Heavens {
     const fresh = new Set(arriving);
     const now = performance.now();
     this.lively = now + 6000;
+    this.wake(6000 + SHINES);
     const seen = new Set();
     const falling = [];
     world.stars.forEach((s) => {
@@ -229,6 +239,7 @@ export class Heavens {
 
   /** `room`: how many pixels on the right are covered by a panel. */
   focus(id, room = 0) {
+    this.wake();
     this.focused = id;
     this.room = room;
     this.aim();
@@ -247,9 +258,9 @@ export class Heavens {
   }
 
   /** Brighten the one a question is about, without moving the camera. */
-  attend(id) { this.about = id; if (this.focused) this.focus(null, 0); else this.name(); }
+  attend(id) { this.wake(); this.about = id; if (this.focused) this.focus(null, 0); else this.name(); }
 
-  mark(id) { this.marked = id; }
+  mark(id) { this.marked = id; this.wake(); }
 
   /** Light a new star at a point on the screen and let it fly home. */
   launch(id, fromX, fromY) {
@@ -257,6 +268,7 @@ export class Heavens {
     if (!star || this.still) return;
     const from = this.toSky(fromX, fromY);
     this.meteors.push({ star, from, start: performance.now(), long: 1500 });
+    this.wake();
   }
 
   toScreen(p) {
@@ -355,12 +367,12 @@ export class Heavens {
   // Drawing --------------------------------------------------------------
 
   tick(now) {
-    this.frame = this.shown ? requestAnimationFrame((t) => this.tick(t)) : 0;
-    if (document.hidden || !this.world) return;
+    this.frame = 0;
+    if (document.hidden || !this.world || !this.shown) return;
     const step = Math.min(now - this.last, 100) / 1000;
     // Twinkling needs few frames. Only movement gets all of them.
     const pause = !document.hasFocus() ? 200 : this.meteors.length || now < this.lively ? 0 : 30;
-    if (now - this.last < pause) return;
+    if (now - this.last < pause) return this.again(now);
     this.last = now;
     const pull = this.still ? 1 : 1 - Math.exp(-step * 3.1);
     const before = { ...this.cam };
@@ -376,6 +388,14 @@ export class Heavens {
     // The near stars lean a little with the pointer. The far sky does not, and so there is depth.
     this.view = this.still ? this.cam : { x: this.cam.x + this.lean.x, y: this.cam.y + this.lean.y, z: this.cam.z };
     this.draw(now, step);
+    this.again(now);
+  }
+
+  /** One more frame, if there is anything to see in it. While the companion is reading the graphics chip is busy, so the
+   *  stars stop twinkling and only a real movement is drawn. */
+  again(now) {
+    const reading = document.body.classList.contains("asking");
+    if (now < (reading ? this.lively : this.awake) || this.meteors.length || this.drag) this.frame = requestAnimationFrame((t) => this.tick(t));
   }
 
   draw(now, step) {

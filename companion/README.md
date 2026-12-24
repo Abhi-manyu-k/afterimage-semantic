@@ -3,7 +3,7 @@
 A private place to write every morning, with a companion that runs on your own Mac.
 
 - **Today** opens on a dark sky with a line of your own waiting: what you wrote a year ago, where you stopped yesterday, a question you left open. As you write, the sun comes up. Finish the page and keep one line from it.
-- **World** is the same sky, looking up. Every scrap you have already written is a star. Name someone and the stars about them gather into a constellation. One question at a time helps you find out who they are, where they live and what the story is; the moon grows as you work the story out.
+- **World** is the same sky, looking up. Every scrap you have already written is a star. Name someone and the stars about them gather into a constellation. Pages you write in Pieces show up there by themselves, and a new name in one is pointed out once, for you to say what it is. One question at a time, often about a line of your own, helps you find out who they are, where they live and what the story is; the moon grows as you work the story out. What you answer comes back under the page whenever you write about them, and your companion is told it too.
 - **Pieces** is for a book that doesn't arrive in order. Write a scene, a list, a letter, one good line. A piece is a plain page unless you say otherwise; it can also be a letter, postcard, email, note or playlist, and can change its mind without losing a word. Pieces stay loose until you want to arrange them, by dragging or by answering “which one does the reader open first?”, and then you can read them through from night to sunrise. If two people write to each other in it, name them and each gets a hand of their own. If you are leaving something open on purpose, each piece can lean one way or the other, and the thread shows the balance.
 - **Mornings** is your year as strips of sky, one for each morning you wrote. A short page is a dark sky, never a failure, and nothing counts streaks.
 - **Book** is the manuscript studio: chapters, letters, notes, playlists, versions, and readings of the whole.
@@ -52,11 +52,15 @@ python3 -m companion --port 8765
 
 No model yet? With Ollama installed, **Get this companion** in the same place downloads one that fits the Mac’s memory and connects it.
 
-From then on the model starts and stops with Afterimage. If LM Studio or Ollama isn't running, it is started when the app opens and the model is loaded; when the app closes, quits or crashes, that is undone. Anything that was already running is left as it was. Turn this off in Settings. For llama.cpp, MLX and other servers, start them yourself.
+From then on the model starts and stops with Afterimage. If LM Studio or Ollama isn't running, it is started when it is needed; when the app closes, quits or crashes, that is undone. Anything that was already running is left as it was. Turn this off in Settings. For llama.cpp, MLX and other servers, start them yourself.
+
+With more than 8 GB of memory the model loads when the app opens. With 8 GB or less it loads the first time you open the companion, which can take a minute or more, and gives its memory back ten minutes after you stop. Everything else works while it loads. You can ask straight away: the question waits and says how long it has been.
+
+If it can't come, it says why. When the Mac is short of memory, close a browser or another big app and press **Try again**, or choose **Use a lighter one** for a model about half the size, which is quicker but reads less closely. **Copy the details** puts what happened on the clipboard for whoever is helping you: the memory in this Mac, what was tried and the model app's last messages. Nothing you wrote is in it.
 
 Writing, afterimages, echoes, search and every question in World work without a model. With one, World can also ask a question again through your own notes, offer three what-ifs, find names in scripts without capital letters, and think out loud with you about anyone in the sky.
 
-In Pieces the companion is shown only what each question needs: the piece, the one it answers, how each of two people writes, and the closest passages from the rest of your pages. How they write is counted from your own words, with the evidence for and against each word that this repository's earlier research used ([ear.py](ear.py)). A line it quotes in **Read it both ways** is shown only if it is really on the page.
+In Pieces you can ask about one page or about everything at once: what to write next, what keeps coming back, who hasn't been shown yet, which two pages belong together. The companion is shown only what each question needs: the piece, the one it answers, what you have decided in World about whoever is in it, how each of two people writes, and the closest passages from the rest of your pages. How they write is counted from your own words, with the evidence for and against each word that this repository's earlier research used ([ear.py](ear.py)). Anything it puts in quotation marks is checked against your page: a line it misremembers is put right, and one that isn't there loses its marks.
 
 **Looking things up.** When you ask your companion about something in the real world and it isn't sure, it can suggest a few words to look up. You see the exact words, can change them, and nothing is sent until you press the button. Then only those words go to Wikipedia. You can also type “look up” and the words yourself, or turn it all off in Settings.
 
@@ -116,7 +120,7 @@ Off a Mac, use `Ctrl`.
 
 ## Where your writing lives
 
-Morning pages are in `journal.sqlite3` and each book, with its world, in `projects/`, both inside the data folder above. A copy of the journal and of the open book is made in `backups/` on each day you open the app, and the last 14 of each are kept. `⌘K` → **Export your world** saves everything in it as one readable document. Earlier wording of a page is under `⌘K` → **Earlier versions of this page**. Exports go to `~/Downloads` and never replace an existing file. The day turns over at 3 am, so a late night still counts as the evening before.
+Morning pages are in `journal.sqlite3` and each book, with its world, in `projects/`, both inside the data folder above. A copy of the journal and of the open book is made in `backups/` on each day you open the app, and the last 14 of each are kept. Before a new version of Afterimage opens your writing for the first time, everything is also copied to `backups/before-<version>/`. To go back to such a copy, quit Afterimage and put its files where the current ones are. `⌘K` → **Export your world** saves everything in it as one readable document. Earlier wording of a page is under `⌘K` → **Earlier versions of this page**. Exports go to `~/Downloads` and never replace an existing file. The day turns over at 3 am, so a late night still counts as the evening before.
 
 ## Tests
 

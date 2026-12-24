@@ -750,8 +750,6 @@ body.focus-mode .piece-editor-wrap:hover .editor-footer {
   bottom: 20px;
   border: 1px solid var(--border);
   background: var(--bg-header);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   color: var(--ink-muted);
   border-radius: 99px;
   padding: 6px 13px;

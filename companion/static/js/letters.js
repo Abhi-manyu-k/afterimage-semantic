@@ -1,8 +1,8 @@
 // Pieces: write them loose, in any form and any order. Put them in order later, one easy question at a time.
 import { Paper } from "./paper.js";
 import { A_FORM, FORMS, firstWords, grain, lattice, sheet, trackRow } from "./sheets.js";
-import { Talk, talks } from "./talk.js";
-import { $, api, attempt, countWords, esc, send, showToast, todayDate, unsaved, words } from "./util.js";
+import { Talk, askFor, talks, wakeModel } from "./talk.js";
+import { $, api, attempt, countWords, esc, send, showToast, slideOver, todayDate, unsaved, words } from "./util.js";
 
 const ARRIVED = {
   letter: [["unknown", "Nobody says if it arrived"], ["delivered", "It arrived"], ["delayed", "It came late"], ["lost", "It got lost"], ["unsent_draft", "It was never sent"]],
@@ -12,7 +12,10 @@ const ARRIVED = {
 const SILENCE = { "": "then", "same-day": "the same day", days: "days later", weeks: "weeks later", months: "months later", "a-year": "a year later", years: "years later" };
 const ASKS = [["unsaid", "What is it not saying?"], ["alive", "Where is it most alive?"], ["voice", "Do they sound like themselves?"], ["reader", "What would the other one notice?"], ["drift", "Is it drifting?"]];
 
-let sky, goTo, openSettings, talk;
+const ASKS_ALL = [["next", "What could I write next?"], ["back", "What keeps coming back?"], ["missing", "Who have I not shown yet?"], ["together", "Which two belong together?"]];
+
+let sky, goTo, openSettings;
+let talk, talkAll; // about the page on the desk, and about everything
 let room = null; // the letters as the server last told us
 let view = "loose";
 let from = "loose"; // the view a piece was opened from
@@ -28,7 +31,8 @@ const button = (label, run, className = "") => el("button", { type: "button", te
 const every = () => [...room.placed, ...room.loose];
 const find = (id) => every().find((p) => p.id === id);
 const other = (name) => room.people.find((p) => p.name !== name)?.name || "";
-const connected = () => ["ready", "away", "waking"].includes(document.body.dataset.model);
+const connected = () => (document.body.dataset.model || "off") !== "off";
+const talking = () => document.body.classList.contains("letter-talking");
 const still = () => sky.still.matches;
 
 function adopt(state) {
@@ -43,6 +47,7 @@ function adopt(state) {
 const DRAW = { loose: drawLoose, order: drawOrder, read: drawReading, write: () => {}, sort: () => {} };
 
 function show(next) {
+  const before = view;
   view = next;
   $("letters").dataset.view = room.ready ? view : "begin";
   document.body.classList.remove("reading-on");
@@ -50,6 +55,7 @@ function show(next) {
   if (!room.ready) { sky.setLight(0.42, { seconds: 1.6 }); return; }
   DRAW[view]();
   if (view !== "read" && view !== "write") sky.setLight(0.42, { seconds: 1.6 });
+  if (talking() && (before === "write") !== (view === "write")) attempt(listen);
 }
 
 // Loose ---------------------------------------------------------------
@@ -71,13 +77,15 @@ async function nextSpark() {
 }
 
 function offer(next) {
+  if (spark && next?.key === spark.key && next.line === spark.line) return;
+  const first = !spark;
   spark = next;
-  $("spark").classList.toggle("echo", spark?.key === "asked");
   $("spark-line").textContent = spark?.line || "Start anywhere.";
   $("spark-why").textContent = spark?.why || "";
   $("spark-write").textContent = spark?.reply_to ? `Write ${other(find(spark.reply_to)?.from)}'s answer` : spark?.form && spark.form !== "prose" ? `Write it as ${A_FORM[spark.form]}` : "Write it";
   for (const b of $("spark-forms").querySelectorAll("[value]")) b.hidden = b.value === (spark?.form || "prose");
   $("spark").classList.remove("arriving");
+  if (first) return;
   void $("spark").offsetWidth;
   $("spark").classList.add("arriving");
 }
@@ -90,8 +98,11 @@ function small(p) {
   return card;
 }
 
+let piled = "";
 function drawLoose() {
-  $("pile").replaceChildren(...room.loose.map(small));
+  // The pile is only put out again when something in it has changed.
+  const now = JSON.stringify([room.book, room.people, room.loose]);
+  if (now !== piled) { piled = now; $("pile").replaceChildren(...room.loose.map(small)); }
   $("pile-more").textContent = room.loose.length > 1 ? "" : room.placed.length && !room.loose.length ? "Everything is in order. The next one starts loose." : "";
   $("pile-sort").classList.toggle("hidden", room.loose.length < (room.placed.length ? 1 : 2));
 }
@@ -127,18 +138,6 @@ const writeSpark = (as) => {
   const form = as || offered || "prose";
   return write({ form, spark: key, ...(form === "prose" ? {} : { sender }), ...(reply_to ? { reply_to } : {}), ...(place ? { place } : {}) }, line);
 };
-
-async function askCompanion() {
-  if (!connected()) return openSettings();
-  const mine = ++turn;
-  $("spark-line").classList.add("thinking");
-  const got = await attempt(() => send("POST", "/api/letters/ask"));
-  $("spark-line").classList.remove("thinking");
-  if (mine !== turn) return;
-  if (got?.blank) return showToast("Write one thing first, so your companion has something to go on.");
-  if (!got?.line) return showToast("Your companion had nothing this time. Try again in a moment.");
-  offer({ key: "asked", form: "", line: got.line, why: "Suggested by your companion, from what you've written." });
-}
 
 // Writing -------------------------------------------------------------
 
@@ -290,13 +289,12 @@ function drawSheet() {
 }
 
 /** Writing brings the light up and sends everything else away. */
-
 function busy() {
   const n = countWords(piece.body);
   $("letter-count").textContent = n ? words(n) : "";
   sky.setLight(0.42 + 0.6 * Math.min(1, n / 260), { seconds: 2 });
   document.body.classList.add("writing");
-
+  knowSoon();
 }
 let lastMove = [0, 0];
 function rested(e) {
@@ -318,6 +316,7 @@ export async function openPiece(id) {
   if (view !== "write") from = view === "sort" ? "loose" : view;
   show("write");
   $("letters-write").scrollTop = 0;
+  hideFound();
   drawLine();
   drawSheet();
   const n = countWords(piece.body);
@@ -330,7 +329,9 @@ export async function openPiece(id) {
   $("letter-order").textContent = room.placed.includes(piece) ? "Take it out of order" : "Put it in order";
   suit();
   drawDoors();
-  if (document.body.classList.contains("letter-talking")) listen();
+  $("letter-known").replaceChildren();
+  attempt(drawKnown);
+  if (talking()) attempt(listen);
   const box = $("letter-sheet").querySelector(piece.form === "playlist" && !piece.title ? ".list-title" : "textarea");
   box.focus({ preventScroll: true });
   if (box.setSelectionRange) box.setSelectionRange(box.value.length, box.value.length);
@@ -340,7 +341,7 @@ const hollow = (p) => ![p.body, p.title, p.subject].some((s) => s?.trim()) && !p
 
 /** Put the page down. One nothing was written on is quietly thrown away. */
 async function putDown() {
-  setTalking(false);
+  closeCard();
   rested();
   await saveLetter();
   if (piece && hollow(piece)) await attempt(() => api(`/api/pieces/${piece.id}`, { method: "DELETE" }));
@@ -351,6 +352,7 @@ async function putDown() {
 async function fold() {
   await attempt(async () => {
     const id = piece?.id;
+    setTalking(false);
     $("letters").classList.add("folding");
     await new Promise((ok) => setTimeout(ok, still() ? 0 : 360));
     await putDown();
@@ -359,6 +361,7 @@ async function fold() {
     const back = document.querySelector(`.letters-scroll [data-id="${id}"]`);
     back?.classList.add("landing");
     if (view === "loose") await nextSpark(); else back?.scrollIntoView({ block: "center" });
+    if (find(id)) await settle(id);
   });
   $("letters").classList.remove("folding");
 }
@@ -380,6 +383,60 @@ async function letGo() {
 
 const answer = async (id) => { const p = find(id); await saveLetter(); return write({ form: p.form === "playlist" ? "letter" : p.form, reply_to: id }); };
 
+// What World already knows -----------------------------------------------
+
+const IS = { person: "A person", place: "A place", thing: "A thing" };
+
+/** Under the page: whoever is on it that you've already worked something out about. Press one to be reminded what you said. */
+async function drawKnown() {
+  if (!piece) return;
+  const id = piece.id;
+  const { known } = await api(`/api/letters/${id}/known`);
+  if (piece?.id !== id) return;
+  const box = $("letter-known");
+  if (box.dataset.key === JSON.stringify(known) && box.children.length) return;
+  box.dataset.key = JSON.stringify(known);
+  box.replaceChildren(...(known.length ? [el("span", { textContent: "You already know about" }), ...known.slice(0, 7).map((k) => { const b = button(k.name, () => openCard(k)); b.dataset.kind = k.kind; b.dir = "auto"; return b; })] : []));
+}
+let knowing = 0;
+/** Look again once the writer has paused. */
+function knowSoon() { clearTimeout(knowing); knowing = setTimeout(() => drawKnown().catch(() => {}), 4000); }
+
+function openCard({ id, name, kind, said }) {
+  const card = $("letter-card");
+  if (!card.classList.contains("hidden") && card.dataset.id === id) return closeCard();
+  Object.assign(card.dataset, { id, kind });
+  const shut = button("Close", closeCard, "card-close");
+  card.replaceChildren(el("h2", { textContent: name, dir: "auto" }), ...said.slice(0, 12).flatMap((s) => [el("p", { className: "known-ask", textContent: s.question, dir: "auto" }), el("p", { textContent: s.body, dir: "auto" })]),
+    el("footer", {}, button("Open in World", () => goTo("world", id)), shut));
+  card.classList.remove("hidden");
+  card.scrollTop = 0;
+}
+function closeCard() {
+  const was = !$("letter-card").classList.contains("hidden");
+  $("letter-card").classList.add("hidden");
+  return was;
+}
+
+/** The page has been put down. Its place goes into World by itself; a name World hasn't met is asked about once, quietly. */
+async function settle(id) {
+  const { placed, new: fresh } = await send("POST", `/api/letters/${id}/settle`);
+  const say = (...kids) => { $("letters-found").replaceChildren(...kids); $("letters-found").classList.remove("hidden"); };
+  const about = [...fresh];
+  const next = () => {
+    const one = about.shift();
+    if (!one) return hideFound();
+    const kinds = Object.entries(IS).sort((a, b) => (b[0] === one.kind) - (a[0] === one.kind));
+    return say(el("span", {}, el("b", { textContent: one.name, dir: "auto" }), " is new here."),
+      ...kinds.map(([kind, label]) => button(label, () => attempt(async () => { await send("POST", "/api/world/figures", { kind, name: one.name, star_id: "" }); next(); }))),
+      button("Not a name", () => attempt(async () => { await send("POST", "/api/world/names/dismiss", { name: one.name }); next(); }), "quiet"),
+      button("Later", hideFound, "quiet"));
+  };
+  if (placed.length) say(el("span", {}, el("b", { textContent: placed.map((p) => p.name).join(", "), dir: "auto" }), " is in your world now."), button("See it", () => goTo("world", placed[0].id)), button(about.length ? "Next" : "Good", next, "quiet"));
+  else if (about.length) next();
+}
+const hideFound = () => $("letters-found").classList.add("hidden");
+
 // Leaving something open -------------------------------------------------
 
 function drawDoors() {
@@ -395,10 +452,8 @@ async function bothWays() {
   if (!connected()) return openSettings();
   await saveLetter();
   const id = piece.id;
-  $("doors-said").innerHTML = `<p class="said it waiting" aria-label="Reading"></p>`;
-  const got = await attempt(() => send("POST", `/api/letters/${id}/doors`));
-  if (piece?.id !== id) return;
-  if (!got?.one && !got?.other) { $("doors-said").replaceChildren(); return showToast("Your companion couldn't read it just now. Try again in a moment."); }
+  const got = await askFor(`/api/letters/${id}/doors`, {}, $("doors-said"), { again: bothWays, settings: openSettings });
+  if (!got || piece?.id !== id) return;
   $("doors-said").replaceChildren(...(got.line ? [el("p", { className: "doors-line", textContent: `“${got.line}”`, dir: "auto" })] : []), ...[["one", room.open.one || "If so"], ["other", room.open.other || "If not"]].map(([k, name]) => el("div", {}, el("h3", { textContent: name, dir: "auto" }), el("p", { textContent: got[k], dir: "auto" }))));
 }
 
@@ -623,21 +678,40 @@ async function saveAbout(e) {
 
 // The companion ----------------------------------------------------------------
 
+/** One panel, two conversations: about the page on the desk, or about every piece at once when none is. */
+const here = () => (view === "write" && piece ? talk : talkAll);
 async function listen() {
-  const id = piece.id;
+  const one = here();
+  const id = one === talk ? piece.id : "all";
+  $("letter-talk").classList.toggle("hidden", one !== talk);
+  $("book-talk").classList.toggle("hidden", one === talk);
+  (one === talk ? talkAll : talk).stop();
+  if (one.about === id) return;
+  one.show([]);
   const { messages } = await api(`/api/letters/${id}/talk`);
-  if (piece?.id === id) talk.show(messages);
+  if (here() !== one || (one === talk && piece?.id !== id) || one.running) return;
+  one.about = id;
+  one.show(messages);
 }
+
+/** The panel is there the moment it is asked for. Whatever it needs to fetch comes after. */
 function setTalking(on) {
-  if (!on) talk?.stop();
-  document.body.classList.toggle("letter-talking", on);
+  if (!on) { talk?.stop(); talkAll?.stop(); }
+  slideOver(["spark", "pile", "letters-views", "letter-in", "letters-found"], () => document.body.classList.toggle("letter-talking", on));
   $("letter-margin").inert = !on;
   $("btn-companion").setAttribute("aria-expanded", String(on));
-  if (on) attempt(async () => { await listen(); if (connected()) talk.input.focus(); });
+  if (!on) return undefined;
+  if (connected()) { wakeModel(); }
+  const ready = attempt(listen);
+  if (connected()) here().input.focus({ preventScroll: true });
+  return ready;
 }
-export function talkInLetters() {
-  if (view === "write") setTalking(!document.body.classList.contains("letter-talking"));
-  else if (room?.ready) attempt(async () => { if (view !== "loose") show("loose"); await askCompanion(); });
+export const talkInLetters = () => setTalking(!talking());
+
+/** "What could I write next?", asked where the answer can be talked about. */
+async function askCompanion() {
+  await setTalking(true);
+  if (connected()) talkAll.ask({ ask: "next", shown: ASKS_ALL[0][1] });
 }
 
 // Coming and going ----------------------------------------------------------------
@@ -654,7 +728,10 @@ export async function showLetters(id) {
 
 export async function leaveLetters() {
   if (view === "write") { await putDown(); view = from === "write" ? "loose" : from; } else await saveLetter();
-  document.body.classList.remove("reading-on", "letter-talking", "writing");
+  setTalking(false);
+  hideFound();
+  talk.about = talkAll.about = "";
+  document.body.classList.remove("reading-on", "writing");
   watcher?.disconnect();
 }
 
@@ -662,6 +739,7 @@ export async function leaveLetters() {
 export function lettersKey(e) {
   if (view === "sort" && compare.keys?.[e.key]) { compare.keys[e.key](); return true; }
   if (e.key !== "Escape") return false;
+  if (closeCard()) return true;
   if (document.body.classList.contains("letter-talking")) setTalking(false);
   else if (view === "write") fold();
   else if (view === "sort") show("order");
@@ -677,7 +755,14 @@ export function initLetters(deps) {
   root.style.setProperty("--grain", grain());
   root.style.setProperty("--lattice", lattice());
   talk = new Talk($("letter-talk"), { where: () => `/api/letters/${piece.id}/talk`, before: saveLetter, settings: openSettings, asks: ASKS, hint: "Say something about this one" });
-  talks.push(talk);
+  talkAll = new Talk($("book-talk"), { where: () => "/api/letters/all/talk", before: saveLetter, settings: openSettings, asks: ASKS_ALL, hint: "Ask about everything you've written" });
+  talkAll.answered = (ask, text, reply) => {
+    if (ask !== "next") return;
+    const start = button("Start a page with this", () => { start.remove(); write({ form: "prose" }, text); }, "said-do");
+    reply.after(start);
+    talkAll.follow();
+  };
+  talks.push(talk, talkAll);
   $("letters-begin").onsubmit = begin;
   $("begin-file").onclick = () => $("import-file-input").click();
   for (const b of $("letters-views").children) b.onclick = () => attempt(async () => { if (view === "write") await putDown(); show(b.value); if (b.value === "loose") await nextSpark(); });
@@ -704,6 +789,7 @@ export function initLetters(deps) {
   $("letters-order").addEventListener("pointerdown", dragging);
   $("letters-tray").addEventListener("pointerdown", dragging);
   $("letters-read").addEventListener("scroll", dawn, { passive: true });
+  $("letter-card").addEventListener("click", (e) => { if (e.target.closest(".card-close")) closeCard(); });
   root.addEventListener("pointermove", rested);
   $("letters-about-open").onclick = openAbout;
   $("letters-about").querySelector("form").onsubmit = saveAbout;

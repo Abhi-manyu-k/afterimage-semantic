@@ -419,7 +419,7 @@ class Letters:
                 known = world.dossier(figure)
             except KeyError:
                 continue
-            said = [a["body"] for a in known["answers"]] + [s["body"] for s in known["stars"]]
+            said = [a["body"] for a in known["answers"]] + [s["body"] for s in known["stars"] if s["source"] != "piece"]
             if said:
                 parts.append(f"The writer on {label}: " + " / ".join(" ".join(t.split())[:200] for t in said[:3]))
         return _fit(parts, limit)
@@ -464,7 +464,7 @@ class Letters:
         known = [heard(one) == who for one, (who, _) in signed.items() if one != piece_id]
         return heard(piece_id) if sum(known) >= 0.9 * len(known) else ""
 
-    def as_text(self, piece_id: str, limit: int = 4400, only: tuple[str, ...] = ("answers", "book", "voices", "near")) -> str:
+    def as_text(self, piece_id: str, limit: int = 4400, only: tuple[str, ...] = ("answers", "book", "facts", "voices", "near")) -> str:
         """One piece, and what the companion should have in mind while reading it, as plain text.
 
         A small model does better when it is shown only what a question needs, so each question names its parts. It also
@@ -480,6 +480,9 @@ class Letters:
                 pass
         if "book" in only:
             parts.append("ABOUT THE BOOK\n" + self.brief())
+        facts = self.facts(piece_id) if "facts" in only else ""
+        if facts:
+            parts.append("WHAT THE WRITER HAS ALREADY DECIDED\n" + facts)
         if "voices" in only or "voice" in only:
             voices = self.voices(leave_out=piece_id)
             names = sorted(voices, key=lambda n: n != piece["from"])
@@ -491,6 +494,19 @@ class Letters:
             parts.append("FROM ELSEWHERE IN THE WRITER'S OWN PAGES\n" + "\n".join(f"- {where}: “{' '.join(text.split())[:330]}”" for where, text in near))
         around = _fit(parts, limit - len(itself) - 2)
         return f"{around}\n\n{itself}" if around else itself
+
+    def facts(self, piece_id: str, limit: int = 700) -> str:
+        """What World holds about whoever and whatever this piece mentions."""
+        told = [f"{who['name']}: " + " / ".join(" ".join(s["body"].split())[:160] for s in who["said"][:3]) for who in World(self.db).on_page(piece_id)]
+        return "\n".join(told)[:limit]
+
+    def about_all(self, ask: str = "", limit: int = 4400) -> str:
+        """The whole book, as much of it as fits: what comes closest to the question in full, and how every recent piece opens."""
+        kept = self._kept()
+        alike = self.listener.likeness(ask, [t for _, t in kept]) if self.listener and ask and kept else None
+        near = closest(ask, kept, 5, alike) if ask else []
+        found = "PASSAGES THAT MAY BEAR ON WHAT THEY ASK\n" + "\n".join(f"- {where}: “{' '.join(text.split())[:380]}”" for where, text in near) if near else ""
+        return f"{self.overview(limit - len(found) - 2)}\n\n{found}".strip()
 
     def lines_for(self, piece_id: str) -> tuple[str, str]:
         """The line that is most like the person who signed this, and the one that is least."""

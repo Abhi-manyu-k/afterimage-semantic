@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import gather, muse
+from .asking import told
 from .letters import Letters
 from .llm import LocalLLMClient
 from .world import QUESTIONS, STORY, World, mentions
@@ -118,7 +119,7 @@ def tailored_question(llm: LocalLLMClient, world: World, owner: str, usual: str)
         SYSTEM_PROMPT + " Now ask exactly one question, under 30 words, that gets at the same thing as the question you are given "
         "but starts from a specific detail in their notes. Reply with the question only.",
         f"Their notes:\n\n{world.as_text(owner, 3000)}\n\nThe question to make specific: {usual or 'What matters most here that is not decided yet?'}",
-        max_tokens=110, temperature=0.8, timeout=60,
+        max_tokens=110, temperature=0.8, timeout=240,
     )
     lines = [ln.strip().strip('"“”*') for ln in (result["text"] or "").splitlines() if ln.strip()]
     line = lines[-1] if lines else ""
@@ -130,7 +131,7 @@ def what_ifs(llm: LocalLLMClient, world: World, owner: str, question: str) -> li
         SYSTEM_PROMPT + " Now offer exactly three what-ifs that could answer the question you are given. Make them pull in different directions. "
         "One per line, each under 18 words, each starting with “What if”. In another language, start with its own words for that. Nothing else.",
         f"Their notes:\n\n{world.as_text(owner, 3000)}\n\nThe question: {question}",
-        max_tokens=200, temperature=0.95, timeout=60,
+        max_tokens=200, temperature=0.95, timeout=240,
     )
     lines = [re.sub(r"^[\s\d.)•*-]+", "", ln).strip().strip('"“”') for ln in (result["text"] or "").splitlines()]
     return [ln for ln in lines if 8 < len(ln) <= 220 and ln.rstrip().endswith(("?", "؟", "."))][:3]
@@ -143,8 +144,10 @@ def model_names(llm: LocalLLMClient, texts: list[str]) -> list[dict[str, str]]:
         "You read notes for a book and list who and what is in them. List the people (including unnamed ones, such as “the ferryman”), "
         "the places, and the objects that seem to matter. Copy each exactly as it is written in the notes. "
         'Reply with JSON only: [{"name": "...", "kind": "person"}]. kind is person, place or thing. At most 12.',
-        joined, max_tokens=500, temperature=0.1, timeout=90,
+        joined, max_tokens=400, temperature=0.1, timeout=120, polite=True,
     )
+    if result.get("trouble") in ("busy", "replaced", "slow", "no_server", "no_model", "memory", "failed"):
+        raise InterruptedError(result["trouble"])
     found = re.search(r"\[.*\]", result["text"] or "", re.S)
     try:
         items = json.loads(found.group(0)) if found else []
@@ -253,6 +256,10 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
             if llm is None or not llm.probe_status(timeout=1.5)["available"]:
                 yield json.dumps({"error": "not_connected"}) + "\n"
                 return
+            if ctx.small and ctx.keeper.now["state"] != "ready":
+                # Nobody asked for this, so it isn't worth filling a small computer's memory for. Capital letters find most names.
+                yield json.dumps({"done": True}) + "\n"
+                return
             batches: list[list[str]] = [[]]
             for star in w.stars():
                 text = star["body"][:3000]
@@ -260,7 +267,11 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
                     batches.append([])
                 batches[-1].append(text)
             for i, batch in enumerate(batches[:40]):
-                for item in model_names(llm, batch) if batch else []:
+                try:
+                    names = model_names(llm, batch) if batch else []
+                except InterruptedError:  # somebody asked it something, which matters more
+                    break
+                for item in names:
                     w.note_name(item["name"], item["kind"])
                 yield json.dumps({"read": i + 1, "of": min(len(batches), 40)}) + "\n"
             yield json.dumps({"done": True}) + "\n"
@@ -268,14 +279,16 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
         return StreamingResponse(lines(), media_type="application/x-ndjson")
 
     @app.post("/api/world/ask")
-    def ask(req: PromptRequest) -> dict[str, Any]:
-        llm = ctx.active_llm()
-        return {"question": known(lambda: tailored_question(llm, world(), req.owner, req.question)) if llm else ""}
+    def ask(req: PromptRequest) -> StreamingResponse:
+        w = world()
+        known(lambda: w.figure(req.owner))
+        return told(ctx.active_llm(), lambda llm: {"question": tailored_question(llm, w, req.owner, req.question)})
 
     @app.post("/api/world/whatif")
-    def whatif(req: PromptRequest) -> dict[str, Any]:
-        llm = ctx.active_llm()
-        return {"ideas": known(lambda: what_ifs(llm, world(), req.owner, req.question)) if llm else []}
+    def whatif(req: PromptRequest) -> StreamingResponse:
+        w = world()
+        known(lambda: w.figure(req.owner))
+        return told(ctx.active_llm(), lambda llm: {"ideas": what_ifs(llm, w, req.owner, req.question)})
 
     def scope(figure_id: str) -> str:
         return f"world:{ctx.db.project_name}:{figure_id}"

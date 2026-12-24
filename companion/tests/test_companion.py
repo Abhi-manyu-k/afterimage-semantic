@@ -899,7 +899,7 @@ class CompanionUnitTest(unittest.TestCase):
         self.assertEqual(dry.returncode, 0, dry.stderr + dry.stdout)
         payload = json.loads(dry.stdout.strip().splitlines()[-1])
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["version"], "0.8.1")
+        self.assertEqual(payload["version"], "0.9.0")
 
         app_path = self.data_dir / "Afterimage.app"
         build = subprocess.run(
@@ -912,7 +912,7 @@ class CompanionUnitTest(unittest.TestCase):
         self.assertEqual(build.returncode, 0, build.stderr + build.stdout)
         plist_data = plistlib.loads((app_path / "Contents" / "Info.plist").read_bytes())
         self.assertEqual(plist_data["CFBundleName"], "Afterimage")
-        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.8.1")
+        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.9.0")
         launcher = app_path / "Contents" / "MacOS" / "Afterimage"
         self.assertTrue(launcher.exists())
         self.assertTrue(bool(os.stat(launcher).st_mode & stat.S_IXUSR))
@@ -993,7 +993,7 @@ class CompanionUnitTest(unittest.TestCase):
         self.assertEqual(sentinel.read_bytes(), sentinel_bytes)
         plist_data = plistlib.loads((app_output / "Contents" / "Info.plist").read_bytes())
         self.assertEqual(plist_data["CFBundleName"], "Afterimage")
-        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.8.1")
+        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.9.0")
         launcher = app_output / "Contents" / "MacOS" / "Afterimage"
         self.assertTrue(launcher.exists())
         self.assertTrue(bool(os.stat(launcher).st_mode & stat.S_IXUSR))

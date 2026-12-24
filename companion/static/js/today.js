@@ -1,8 +1,8 @@
 // Today: a page before dawn. Writing raises the sun.
 import { startPiece } from "./letters.js";
 import { Paper } from "./paper.js";
-import { Talk, talks } from "./talk.js";
-import { $, api, attempt, countWords, esc, longDate, send, showToast, todayDate, words, unsaved } from "./util.js";
+import { Talk, talks, wakeModel } from "./talk.js";
+import { $, api, attempt, countWords, esc, longDate, send, showToast, slideOver, todayDate, words, unsaved } from "./util.js";
 
 let sky, openSettings, goTo;
 let settings = { goal: 250, light: "sunrise" };
@@ -172,11 +172,9 @@ function showLine({ fresh = true } = {}) {
 async function askOpening() {
   const button = $("afterimage-ask");
   button.disabled = true;
-  button.textContent = document.body.dataset.model === "off" ? "Ask me something" : "Reading your last pages…";
   const date = day.date;
   const got = await attempt(() => send("POST", `/api/days/${date}/opening`, { skip: ++openingSkip }));
   button.disabled = false;
-  button.textContent = "Ask me something";
   if (!got || day.date !== date) return;
   lines.push({ line: got.line, label: got.from_model ? "Your companion asks" : "A place to start", date: "" });
   lineAt = lines.length - 1;
@@ -271,11 +269,11 @@ function askAboutSelection() {
 // Companion -----------------------------------------------------------
 
 export function setMargin(open) {
-  document.body.classList.toggle("margin-open", open);
+  slideOver(["page"], () => document.body.classList.toggle("margin-open", open));
   $("margin").inert = !open;
   $("btn-companion").setAttribute("aria-expanded", String(open));
-  if (open && document.body.dataset.model !== "off") talk.input.focus();
-  else if (!open) focusPage();
+  if (open && document.body.dataset.model !== "off") { talk.input.focus({ preventScroll: true }); wakeModel(); }
+  else if (!open) { talk?.stop(); focusPage(); }
 }
 export const toggleMargin = () => setMargin(!document.body.classList.contains("margin-open"));
 

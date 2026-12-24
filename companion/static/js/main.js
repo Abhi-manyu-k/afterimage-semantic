@@ -27,6 +27,11 @@ async function goTo(name, id) {
   if (room() === "book") { await saveBook(); setCompanionVisible(false); setFocusMode(false); }
   if (room() === "world" && name !== "world") await leaveWorld();
   if (room() === "letters") await leaveLetters();
+  if (room() !== name) { // a room fades in when you walk into it, and never again while you are there
+    document.body.classList.add("entering");
+    clearTimeout(goTo.entered);
+    goTo.entered = setTimeout(() => document.body.classList.remove("entering"), 2600);
+  }
   document.body.dataset.room = name;
   document.body.classList.remove("writing", "closing");
   document.querySelectorAll("#rooms a").forEach((a) => (a.dataset.room === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
@@ -57,7 +62,7 @@ const commands = [
   { label: "Your story so far", also: "plot moon theme what is it about", run: () => go("world", "story") },
   { label: "Finish the page", keys: "⌘↩", also: "close done", when: () => room() === "today" && $("page-text").value.trim(), run: closePage },
   { label: "Earlier versions of this page", also: "restore history undo recover", when: () => room() === "today", run: showVersions },
-  { label: "Settings", keys: "⌘,", also: "model typeface light goal size", run: openSettings },
+  { label: "Settings", keys: "⌘,", also: "model typeface light goal size", run: () => openSettings() },
   { label: "Export all morning pages", also: "save download markdown", run: () => saveFile("pages") },
   { label: "Export your world", also: "save download markdown characters places", run: () => saveFile("world") },
 ];
@@ -95,7 +100,7 @@ for (const [id, title] of [["btn-companion", "Companion ⌘J"], ["btn-palette", 
 document.querySelectorAll("#rooms a").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); go(a.dataset.room, a.dataset.room === "today" ? todayDate() : undefined); }));
 $("btn-companion").onclick = companion;
 $("btn-palette").onclick = openPalette;
-$("btn-settings").onclick = openSettings;
+$("btn-settings").onclick = () => openSettings();
 dark.addEventListener("change", roomLight);
 
 initToday({ sky, openSettings, goTo: go });

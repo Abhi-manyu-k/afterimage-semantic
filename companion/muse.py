@@ -18,6 +18,7 @@ from typing import Any, Iterator
 from .journal import Journal, parse_day
 from .llm import LocalLLMClient
 from .lookup import MAY_ASK, asks_for_a_fact, hold_back
+from .quoting import true_quotes
 from .multilingual import split_sentences_with_spans
 
 PAGE_CHARS = 4500
@@ -272,7 +273,10 @@ def talk(
     if may_look and asks_for_a_fact(shown or ask):
         messages[-1]["content"] += MAY_ASK
     try:
-        for event in hold_back(llm.stream(messages)) if may_look else llm.stream(messages):
+        spoken = hold_back(llm.stream(messages)) if may_look else llm.stream(messages)
+        # Only what the writer said counts. A line it made up itself is no truer the second time.
+        theirs = [page, ask, *(m["content"] for m in history if m["role"] == "user")]
+        for event in true_quotes(spoken, "\n".join(theirs)):
             if "text" in event:
                 said.append(event["text"])
             model = event.get("model", model)
@@ -295,27 +299,11 @@ def ask_opening(journal: Journal, llm: LocalLLMClient, day: str) -> str | None:
         "Ask about something specific and unfinished in them: a person, an object, a decision, a thing mentioned once. "
         "Reply with the question only, under 25 words, in the language they write in. No greeting, no quotation marks.",
         f"Recent pages:\n\n{pages}",
-        max_tokens=120,
+        max_tokens=60,
         temperature=0.8,
-        timeout=60,
+        timeout=12,
+        polite=True,
     )
     lines = [ln.strip().strip('"“”') for ln in (result["text"] or "").splitlines() if ln.strip()]
     line = lines[-1] if lines else ""
     return line if 0 < len(line) <= 260 else None
-
-
-def suggest_line(llm: LocalLLMClient | None, body: str, skip: int = 0) -> str:
-    """Suggest a line to keep. A model may choose, but only a sentence that is really there."""
-    if llm is not None and skip == 0:
-        result = llm.generate(
-            "Choose the single sentence in this page that its writer would be gladdest to find again in a year. "
-            "Copy it exactly, character for character. Reply with that sentence only.",
-            _tail(body.strip(), PAGE_CHARS),
-            max_tokens=120,
-            temperature=0.2,
-            timeout=40,
-        )
-        choice = (result["text"] or "").strip().strip('"“”').strip()
-        if 0 < len(choice) <= 320 and choice in body:
-            return choice
-    return pick_line(body, skip)
