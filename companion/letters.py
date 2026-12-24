@@ -448,7 +448,8 @@ class Letters:
         """Every passage the writer has here, in pieces and in notes, and where it is from."""
         placed, loose = self.pieces()
         kept = [(f"{p['from'] + ', ' if p['from'] else ''}“{named(p)}”", t) for p in placed + loose if p["id"] not in leave_out for t in passages(p["body"])]
-        return kept + [("the writer's notes", t) for s in World(self.db).stars() for t in passages(s["body"])]
+        now = World(self.db).now()  # a note this letter grew out of is not another place where the writer says the same
+        return kept + [("the writer's notes", t) for s in now.stars if s["source"] != "piece" and s["star_id"] not in now.again.pages for t in passages(s["body"])]
 
     def passages_kept(self) -> list[str]:
         return [t for _, t in self._kept()]

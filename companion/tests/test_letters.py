@@ -396,6 +396,43 @@ class ModelTest(Base):
             client.post(f"/api/letters/{made['id']}/talk", json={"ask": "unsaid"})
             self.assertIn("To be asked twice.", fake.requests[-1]["messages"][0]["content"])
 
+    def test_a_letter_begun_in_notes_and_finished_here_is_one_letter(self) -> None:
+        note = ("I went to Pell’s house earlier today. The stairs still smell of paint and the bell is still broken. Nobody had fixed it. "
+                "I waited on the step until the lamps came on, and then I walked home the long way by the ferry. Oona was not there.")
+        letter = ("Dear Idris,\n\nI went over to Pell's house today. The stairs still smell of paint and the bell is still broken. "
+                  "Turns out Pell's mother sold the boat a few months ago. I waited on the step until the lamps came on, and then I walked home the long way by the ferry.")
+        with Client(create_app(self.dir)) as client:
+            client.post("/api/letters/begin", json={"one": "Mara", "other": "Idris"})
+            pell, oona = (client.post("/api/world/figures", json={"kind": "person", "name": n}).json()["figure_id"] for n in ("Pell", "Oona"))
+            for title, body in (("Dear Idris,", note), ("Shopping", "Pell owes me a lamp.\n\nBread, plums, string for the kite.")):
+                client.post("/api/gather/bring", json={"source": "file", "items": [{"title": title, "body": body}]})
+            where = lambda who: [s["label"] for s in client.get(f"/api/world/figures/{who}").json()["stars"]]
+            world = lambda: client.get("/api/world").json()
+            drafted = next(s["id"] for s in world()["stars"] if s["title"] == "Dear Idris,")
+            self.assertEqual(where(pell), ["From a file · Dear Idris,", "From a file · Shopping"])
+            made = client.post("/api/letters", json={"form": "letter", "sender": "Mara", "body": letter}).json()["id"]
+            self.assertEqual(where(pell), ["From a file · Shopping", "Letter from Mara to Idris"])
+            name = {f["id"]: f["name"] for f in world()["figures"]}
+            self.assertEqual({(name[t["a"]], name[t["b"]]) for t in world()["threads"]}, {("Mara", "Idris"), ("Mara", "Pell")})
+            self.assertEqual(where(oona), ["From a file · Dear Idris,"])  # whoever was left out on the way is still found in the note
+            self.assertEqual(client.get(f"/api/world/stars/{drafted}").json()["page"], made)
+            room = Letters(CompanionDB("default", self.dir))
+            self.assertFalse([t for _, t in room.near(room.piece(made)) if "smell of paint" in t])  # nor is it shown to the companion as something else
+            # Nothing was taken away: without the letter, the note counts again.
+            client.ask("DELETE", f"/api/pieces/{made}")
+            self.assertEqual(where(pell), ["From a file · Dear Idris,", "From a file · Shopping"])
+
+    def test_one_scene_out_of_a_long_note_leaves_the_rest_of_it_counting(self) -> None:
+        scenes = ["Mara hid the plums under the stairs and told nobody about it at all.", "Idris broke the tide clock with a spoon and blamed the cat for a week.",
+                  "Mara rowed out past the last lamp because the letter had said to.", "Idris learned to whistle from a man who sold rope on the quay."]
+        room = Letters(CompanionDB("default", self.dir))
+        world = World(room.db)
+        mara, idris = world.add_figure("person", "Mara"), world.add_figure("person", "Idris")
+        world.add_stars([{"body": "\n\n".join(scenes), "source": "notes", "title": "Bits"}])
+        room.add("prose", body=scenes[0])
+        self.assertEqual([(s["source"], s["lines"]) for s in world.dossier(mara)["stars"]], [("notes", [scenes[2]]), ("piece", [scenes[0]])])
+        self.assertEqual([s["lines"] for s in world.dossier(idris)["stars"]], [[scenes[1], scenes[3]]])
+
     def test_a_piece_with_a_new_place_in_it_reaches_world(self) -> None:
         with Client(create_app(self.dir)) as client:
             client.post("/api/letters/begin", json={"one": "Mara", "other": "Idris"})

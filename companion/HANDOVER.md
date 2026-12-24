@@ -1,4 +1,4 @@
-# Afterimage Companion (v0.11.0) — UI & Engineering Handover
+# Afterimage Companion (v0.11.1) — UI & Engineering Handover
 
 A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
 
@@ -93,7 +93,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 
 | File | Role |
 |---|---|
-| `companion/__init__.py` | Package version (`__version__ = "0.11.0"`). |
+| `companion/__init__.py` | Package version (`__version__ = "0.11.1"`). |
 | `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
@@ -104,7 +104,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/pages.py` | What a page is called when it has no title, and how a date written in words or numbers is read (`read_when`: day before month, and nothing guessed when there is no year). |
 | `companion/muse.py` | Afterimages, openings, echoes, the line to keep, and the companion's instructions. |
 | `companion/daily_api.py` | Routes for all of the above, search, model discovery, and writing exports to disk. |
-| `companion/world.py` | One book's world: scraps, figures, links and answers (`world_*` tables in the book's database), names found in the text, and `next_step()`, which picks the one thing to ask now. The questions are in `QUESTIONS`, with those about the writer's own sentences in `OWN_LINE`. `threads()` finds the lines that put two names together, and `TOGETHER` holds what is asked about them. Pages from Pieces are read where they are and never copied (`pieces()`, `on_page()`, `settle()`). |
+| `companion/world.py` | One book's world: scraps, figures, links and answers (`world_*` tables in the book's database), names found in the text, and `next_step()`, which picks the one thing to ask now. The questions are in `QUESTIONS`, with those about the writer's own sentences in `OWN_LINE`. `threads()` finds the lines that put two names together, and `TOGETHER` holds what is asked about them. Pages from Pieces are read where they are and never copied (`pieces()`, `on_page()`, `settle()`). `Again` finds notes that became a page: they share enough runs of three words, however much was rewritten since. The page counts, and the note only for whoever is no longer on it; nothing is deleted, and without the page the note counts again. |
 | `companion/world_api.py` | Routes for World and import, and what the model is asked there. Names from the model are kept only when they are verbatim in the notes. |
 | `companion/letters.py` | The Pieces room: every piece, two people if there are any, what is loose and what is placed, what to write next (`next_spark`), and what the companion is shown (`as_text`). |
 | `companion/letters_api.py` | Routes for Pieces and the questions asked of the model there. Each question names the parts of the book it needs: small models mix things up when shown more. The id `all` is a conversation about every piece. |
@@ -128,7 +128,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/io_formats.py` | Readable Markdown export (`reader` / `chronology`) and lossless JSON export/import preserving IDs, revisions, playlist duplicates/gaps/versions, uncertainty, privacy, dismissed pairs, and preference state. |
 | `companion/evaluation.py` | Generic acceptance evaluator reading external bundle + answer key outside DB, prompts, and indexes. |
 | `companion/mac/` | `launch_mac.py` (`pywebview` → chromeless Chromium app window → browser fallback, `--dry-run`), `build_mac_app.sh` (`.app` bundle builder), `install_mac.command` (one-click macOS installer), `get.sh` (the one-line install and update), `app_icon.svg` and `Afterimage.icns`, which is drawn from it: draw it again when the SVG changes. |
-| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (10: a model that is slow, refuses, dies or is interrupted, and the copy before an update), `test_world.py` (28: World, import, model starting and stopping, using stand-ins), `test_letters.py` (24: Pieces, names and dates, voices, what the model is shown and how it is asked), `test_listener.py` (13: the listener and looking things up, with stand-ins for both) and `test_launch.py` (15: the front door, keys pressed early, nothing kept going stale, words surviving a crash, and the sky's painter; the last needs Node and is skipped without it). |
+| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (10: a model that is slow, refuses, dies or is interrupted, and the copy before an update), `test_world.py` (28: World, import, model starting and stopping, using stand-ins), `test_letters.py` (26: Pieces, names and dates, voices, what the model is shown and how it is asked), `test_listener.py` (13: the listener and looking things up, with stand-ins for both) and `test_launch.py` (15: the front door, keys pressed early, nothing kept going stale, words surviving a crash, and the sky's painter; the last needs Node and is skipped without it). |
 
 ---
 
@@ -173,7 +173,7 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 python3 -m venv companion/.venv
 companion/.venv/bin/pip install -r companion/requirements.txt
 
-# Run all 128 tests
+# Run all 130 tests
 PYTHONPATH=. companion/.venv/bin/python -m unittest discover -s companion/tests -v
 
 # Optional: native macOS Cocoa window & offline embeddings
