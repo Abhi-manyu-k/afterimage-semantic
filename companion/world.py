@@ -19,6 +19,7 @@ from typing import Any
 
 from .db import CompanionDB, utc_now
 from .multilingual import split_sentences_with_spans
+from .pages import called as page_name
 
 STORY = "story"
 KINDS = ("person", "place", "thing", "law")
@@ -197,7 +198,10 @@ _FROM = {"obsidian": "From Obsidian", "notes": "From Notes", "file": "From a fil
 
 
 def spoken(name: str, kind: str) -> str:
-    """How a name sits in a question: "Idris", but "the harbour master"."""
+    """How a name sits in a question: "Idris", but "the harbour master", and "the tide clock" even if it was written with a capital."""
+    article = _ARTICLE.match(name)
+    if kind != "law" and article and name[article.end()].islower():
+        return name[0].lower() + name[1:]
     first = name.split()[0].casefold() if name.split() else ""
     plain = kind != "law" and name[:1].isascii() and name[:1].islower() and first not in ("the", "a", "an", "my", "our", "his", "her", "their", "your", "no", "some")
     return f"the {name}" if plain else name
@@ -225,10 +229,19 @@ def fingerprint(text: str) -> str:
     return hashlib.sha256(" ".join(text.split()).casefold().encode("utf-8")).hexdigest()[:32]
 
 
-def mentions(name: str) -> re.Pattern[str]:
-    """Match a name as a whole word. 'Will' must not match 'will', but 'the ferryman' may open a sentence."""
-    flags = 0 if any(ch.isupper() for ch in name) else re.IGNORECASE
-    return re.compile(rf"(?<![{_MARK}]){re.escape(name)}(?![{_MARK}])", flags)
+_ARTICLE = re.compile(r"^(The|A|An)\s+(?=\S)", re.IGNORECASE)
+
+
+def mentions(name: str, kind: str = "") -> re.Pattern[str]:
+    """Match a name as a whole word. 'Will' must not match 'will', but 'the ferryman' may open a sentence. The capital in
+    'The tide clock' is only there because it was written down as a name, so the clock is found in 'your tide clock' too."""
+    article = _ARTICLE.match(name)
+    rest = name[article.end():] if article else name
+    flags = 0 if any(ch.isupper() for ch in rest) and kind != "thing" else re.IGNORECASE
+    found = re.escape(rest)
+    if article and " " not in rest:  # "the door" is somebody's door; "door" is anybody's
+        found = rf"(?i:{re.escape(article[1])})\s+{found}"
+    return re.compile(rf"(?<![{_MARK}]){found}(?![{_MARK}])", flags)
 
 
 def find_names(texts: list[str], hints: list[list[str]] | None = None) -> list[tuple[str, int]]:
@@ -356,7 +369,7 @@ class World:
         """star_id → the figures it is about: its owner, anyone it names, and anyone the writer tied it to."""
         with self.db.read() as conn:
             chosen = {(r["star_id"], r["figure_id"]): r["state"] for r in conn.execute("SELECT * FROM world_links")}
-        patterns = [(f["figure_id"], [mentions(n) for n in (f["name"], *f["aliases"]) if n and f["kind"] != "law"]) for f in figures]
+        patterns = [(f["figure_id"], [mentions(n, f["kind"]) for n in (f["name"], *f["aliases"]) if n and f["kind"] != "law"]) for f in figures]
         out = {}
         for star in stars:
             text = f"{star['title']}\n{star['body']}\n{star.get('also', '')}"
@@ -386,7 +399,7 @@ class World:
         figures = self.figures() if figures is None else figures
         links = self.linked(stars, figures) if links is None else links
         order = {f["figure_id"]: i for i, f in enumerate(figures)}
-        called = {f["figure_id"]: [mentions(n) for n in (f["name"], *f["aliases"]) if n] if f["kind"] != "law" else [] for f in figures}
+        called = {f["figure_id"]: [mentions(n, f["kind"]) for n in (f["name"], *f["aliases"]) if n] if f["kind"] != "law" else [] for f in figures}
 
         def names(figure_id: str, text: str) -> bool:
             return any(p.search(text) for p in called[figure_id])
@@ -492,7 +505,7 @@ class World:
             "stars": [
                 {
                     "id": s["star_id"], "title": s["title"], "source": s["source"], "owner": s["owner_id"],
-                    "words": len(s["body"].split()), "excerpt": " ".join(s["body"].split())[:180],
+                    "words": len(s["body"].split()), "excerpt": " ".join(s["body"].split())[:180], "called": page_name(s, 60),
                     "figures": links[s["star_id"]],
                 }
                 for s in stars
@@ -514,7 +527,7 @@ class World:
         links = self.linked(stars, figures)
         answers = [s for s in stars if s["owner_id"] == figure_id and s["question_key"]]
         found = [s for s in stars if figure_id in links[s["star_id"]] and s not in answers]
-        called = [mentions(n) for n in (figure["name"], *figure["aliases"]) if n and figure["kind"] not in ("law", STORY)]
+        called = [mentions(n, figure["kind"]) for n in (figure["name"], *figure["aliases"]) if n and figure["kind"] not in ("law", STORY)]
 
         def told(star: dict[str, Any]) -> list[str]:
             """The sentences that name them. If it is about them without saying so, how it opens."""
@@ -597,7 +610,7 @@ class World:
             if kind not in OWN_LINE:
                 return []
             figure = by_id[owner]
-            called = [mentions(n) for n in (figure["name"], *figure["aliases"]) if n]
+            called = [mentions(n, figure["kind"]) for n in (figure["name"], *figure["aliases"]) if n]
             pairs = []
             for t in threads:
                 other = by_id[t["b"] if t["a"] == owner else t["a"]] if owner in (t["a"], t["b"]) else None

@@ -13,6 +13,7 @@ from typing import Any
 from .db import LOOSE_ORDER, CompanionDB
 from .ear import SURE, Voice, closest, describe_voice, passages, two_lines
 from .multilingual import split_sentences_with_spans
+from .pages import name_of as named
 from .world import STORY, World
 
 TABLES = ("letter_notes",)
@@ -233,6 +234,21 @@ class Letters:
                 "placed": placed, "loose": loose}
 
     # Changing --------------------------------------------------------------
+
+    def left_off(self) -> dict[str, str] | None:
+        """The page written on last, and the last thing it says: somewhere to carry on from."""
+        with self.db.read() as conn:
+            last = conn.execute("""SELECT r.piece_id, MAX(r.created_at) AS at FROM piece_revisions r JOIN pieces p ON p.piece_id = r.piece_id
+                                   WHERE p.is_active = 1 AND p.epistemic_layer = 'manuscript' AND trim(p.body) != '' GROUP BY r.piece_id ORDER BY at DESC LIMIT 1""").fetchone()
+        if last is None:
+            return None
+        piece = self.piece(last["piece_id"])
+        said = [s for s in (" ".join(s.split()) for s, _, _ in split_sentences_with_spans(piece["body"])) if len(s.split()) > 2]
+        kind = "page" if piece["form"] == "prose" else piece["form"]
+        whom = f" to {piece['to']}" if piece["to"] and piece["form"] not in ("prose", "note") else ""
+        line = said[-1] if said else named(piece)
+        title = piece["title"] or piece["subject"]
+        return {"id": piece["id"], "at": last["at"], "line": line if len(line) <= 220 else "…" + line[-220:].split(" ", 1)[-1], "label": f"Carry on with “{title}”" if title else f"Carry on with your {kind}{whom}"}
 
     def _note(self, piece_id: str, values: dict[str, str]) -> None:
         values = {k: v for k, v in values.items() if k in NOTES}
@@ -537,16 +553,6 @@ def _fill(text: str, names: dict[str, str]) -> str:
         # "B." at the end of a sentence needs only one full stop.
         text = text.replace(f"{{{key}}}.", value.rstrip(".") + ".").replace(f"{{{key}}}", value)
     return text
-
-
-def named(piece: dict[str, Any]) -> str:
-    """What to call a piece that may have no title."""
-    body = piece["body"].strip()
-    greeting, _, rest = body.partition("\n")
-    if rest.strip() and len(greeting.split()) <= 3 and greeting.rstrip().endswith((",", ":", "!")):
-        body = rest
-    said = piece["title"] or piece["subject"] or " ".join(body.split())
-    return (said if len(said) <= 44 else said[:44].rsplit(" ", 1)[0] + "…") or f"an empty {piece['form']}"
 
 
 def describe(piece: dict[str, Any], limit: int = 2600) -> str:

@@ -15,6 +15,7 @@ from typing import Any
 from .db import CompanionDB
 from .llm import LocalLLMClient
 from .multilingual import split_sentences_with_spans
+from .pages import name_of
 from .recompute import _HISTORICAL_CUE_RE, _SELF_AUTHORSHIP_RE, _THIRD_PARTY_WITNESS_RE, _YEAR_RE, _extract_internal_markers
 
 
@@ -34,7 +35,7 @@ def _make_citation(piece: dict[str, Any], excerpt: str, start: int | None, end: 
         "piece_id": piece["piece_id"],
         "revision_id": piece.get("current_revision_id"),
         "chapter_title": piece.get("chapter_title") or "",
-        "piece_title": piece.get("title") or "(Untitled)",
+        "piece_title": name_of(piece),
         "form": piece.get("form"),
         "excerpt": excerpt,
         "char_start": start,
@@ -246,7 +247,7 @@ def check_both_ways(db: CompanionDB, llm: LocalLLMClient | None, piece_id: str) 
                 {
                     "kind": "undisclosed_private_note_leak",
                     "detail": (
-                        f"Shares distinctive wording ({shared_terms}) exclusive to '{other_piece.get('title') or 'Untitled'}', "
+                        f"Shares distinctive wording ({shared_terms}) exclusive to '{name_of(other_piece)}', "
                         "which is private/unsent with no disclosure route."
                     ),
                     "contradiction_kind": contradiction_kind,
@@ -356,7 +357,7 @@ def check_both_ways(db: CompanionDB, llm: LocalLLMClient | None, piece_id: str) 
 
     return {
         "piece_id": piece_id,
-        "piece_title": piece.get("title") or "(Untitled)",
+        "piece_title": name_of(piece),
         "classification": classification,
         "pressure_on": pressure_on,
         "contradiction_kind": contradiction_kind,

@@ -64,8 +64,9 @@ kbd { font: 11px var(--sans); color: var(--faint); }
 main { position: absolute; inset: 0; }
 .room { position: absolute; inset: 0; }
 body:not([data-room="today"]) #today, body:not([data-room="mornings"]) #mornings, body:not([data-room="book"]) #book, body:not([data-room="world"]) #world { display: none; }
-body:not(.ready) main { opacity: 0; }
-main { transition: opacity 0.7s; }
+/* The window opens dark, and everything arrives in it together, once. */
+body:not(.ready) :is(#sky, #chrome, main) { opacity: 0; }
+main, #sky { transition: opacity 0.7s; }
 
 #chrome { position: fixed; inset: 0 0 auto; height: var(--bar); z-index: 30; pointer-events: none; transition: opacity 0.6s; }
 #drag { position: absolute; inset: 0; display: none; }
@@ -99,11 +100,10 @@ main { transition: opacity 0.7s; }
 #afterimage { margin-bottom: 40px; opacity: calc(1 - var(--begun, 0) * 0.55); transition: opacity 0.8s; }
 #afterimage-line { font: italic 300 clamp(27px, 3.1vw, 40px)/1.24 var(--serif); letter-spacing: -0.012em; color: var(--echo); text-wrap: balance; cursor: default; transition: color 1.2s; }
 /* Look at the sun, look away: the line arrives in its light and stays as its complement. */
-#afterimage-line.appearing { animation: afterimage 3.2s var(--ease) both; }
+#afterimage-line.appearing { animation: afterimage 1.6s var(--ease) both; }
 @keyframes afterimage {
-  0% { opacity: 0; color: #fff3dc; text-shadow: 0 0 34px #ffb45e, 0 0 90px #ff8f3a; filter: blur(7px); }
-  28% { opacity: 1; color: #ffe2b4; text-shadow: 0 0 22px rgba(255, 170, 90, 0.75), 0 0 70px rgba(255, 143, 58, 0.5); filter: blur(0.4px); }
-  100% { text-shadow: 0 0 0 transparent; filter: none; }
+  0% { opacity: 0; color: #ffe2b4; }
+  35% { opacity: 1; color: #ffe2b4; }
 }
 #afterimage-foot { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 14px; color: var(--soft); }
 #afterimage-foot button { color: inherit; transition: color 0.15s; }

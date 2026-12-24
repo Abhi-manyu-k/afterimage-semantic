@@ -1,7 +1,7 @@
 // The book: chapters, letters, playlists and drafts, with its four reading tools.
 import { Paper } from "./paper.js";
 import { Talk, talks, wakeModel } from "./talk.js";
-import { $, api, askText, attempt, command, countWords, esc, saveFile, send, showToast, words, unsaved } from "./util.js";
+import { $, api, askText, attempt, command, countWords, esc, keepPlace, lastPlace, saveFile, send, showToast, words, unsaved } from "./util.js";
 
 let paper, talk, openSettings, goTo;
 
@@ -50,6 +50,8 @@ function setFocusMode(enabled) {
     }
   }
 }
+
+const SURE = { approximate: ", about then", relative_only: ", more or less", exact: "" };
 
 function detectScriptsClient(text) {
   const found = [];
@@ -149,7 +151,7 @@ function renderOutline() {
             return `
               <div class="piece-row${active}" draggable="true" data-piece-id="${esc(p.piece_id)}" data-chapter-id="${esc(ch.chapter_id)}">
                 <div class="piece-label-wrap">
-                  <div class="piece-row-title">${esc(p.title || "Untitled")}</div>
+                  <div class="piece-row-title" dir="auto">${esc(p.called)}</div>
                   <div class="piece-row-meta">${privDot}<span>${esc(p.form)}</span>${p.city ? `<span>· ${esc(p.city)}</span>` : ""}</div>
                 </div>
                 <div class="move-btns">
@@ -248,6 +250,7 @@ function renderOutline() {
 
   // Chronology view (preserves uncertainty & gaps; never reorders chapters)
   const chron = m.chronology;
+  const kindAndPlace = (e) => `<span>${esc(e.form)}</span>${e.chapter_title ? `<span>· ${esc(e.chapter_title)}</span>` : ""}`;
   const cWrap = $("outline-chronology-view");
   const tlHtml = (chron.timeline || [])
     .map((entry) => {
@@ -255,14 +258,14 @@ function renderOutline() {
         return `<div class="chron-gap">${esc(entry.note)}</div>`;
       }
       const anchors = (entry.anchors || [])
-        .map((a) => `${esc(a.anchor_type)}: ${esc(a.label || a.sort_key)}`)
+        .map((a) => `${{ event: "happened ", received: "received " }[a.anchor_type] || ""}${a.label || a.sort_key}`)
         .join(" · ");
       const active = entry.piece_id === state.activePieceId ? " active" : "";
       return `
         <div class="chron-item${active}" data-chron-pid="${esc(entry.piece_id)}">
           <div class="piece-row-title">${esc(entry.title)}</div>
-          <div class="chron-anchors">${esc(anchors)} (${esc(entry.chronology_uncertainty)})</div>
-          <div class="piece-row-meta">Reader #${entry.reader_index} · ${esc(entry.form)}</div>
+          <div class="chron-anchors" dir="auto">${esc(anchors)}${SURE[entry.chronology_uncertainty] || ""}</div>
+          <div class="piece-row-meta">${kindAndPlace(entry)}</div>
         </div>
       `;
     })
@@ -274,8 +277,8 @@ function renderOutline() {
           (u) => `
         <div class="chron-item${u.piece_id === state.activePieceId ? " active" : ""}" data-chron-pid="${esc(u.piece_id)}">
           <div class="piece-row-title">${esc(u.title)}</div>
-          <div class="chron-anchors">${esc(u.chronology_note || "No date given")}</div>
-          <div class="piece-row-meta">Reader #${u.reader_index} · ${esc(u.form)}</div>
+          <div class="chron-anchors" dir="auto">${esc(u.chronology_note || (u.anchors || []).map((a) => a.label).filter(Boolean).join(" · ") || "No date given")}</div>
+          <div class="piece-row-meta">${kindAndPlace(u)}</div>
         </div>`
         )
         .join("")
@@ -299,7 +302,7 @@ function renderDrawers() {
     if (!items.length) continue;
     parts.push(`<div class="drawer-group-label">${esc(labels[layer])}</div>`);
     for (const p of items) {
-      parts.push(`<div class="piece-row" data-drawer-pid="${esc(p.piece_id)}"><div class="piece-label-wrap"><div class="piece-row-title">${esc(p.title || "Untitled")}</div></div></div>`);
+      parts.push(`<div class="piece-row" data-drawer-pid="${esc(p.piece_id)}"><div class="piece-label-wrap"><div class="piece-row-title" dir="auto">${esc(p.called)}</div></div></div>`);
     }
   }
   if (m.deleted.length) {
@@ -307,7 +310,7 @@ function renderDrawers() {
     for (const p of m.deleted) {
       parts.push(`
         <div class="piece-row">
-          <div class="piece-label-wrap"><div class="piece-row-title">${esc(p.title || "Untitled")}</div></div>
+          <div class="piece-label-wrap"><div class="piece-row-title" dir="auto">${esc(p.called)}</div></div>
           <button class="micro-btn" type="button" data-restore-pid="${esc(p.piece_id)}">Restore</button>
         </div>
       `);
@@ -389,7 +392,9 @@ function renderReaderPieceHtml(p) {
 async function openPiece(pieceId) {
   await flushAutosave();
   const piece = await api(`/api/pieces/${pieceId}`);
-  if (state.activePieceId !== piece.piece_id) $("editor-pane").scrollTop = 0;
+  const another = state.activePieceId !== piece.piece_id;
+  const writing = document.activeElement === $("piece-body");
+  if (another) $("editor-pane").scrollTop = 0;
   state.activePieceId = piece.piece_id;
   state.activePiece = piece;
   state.activeChapterId = piece.chapter_id;
@@ -404,6 +409,10 @@ async function openPiece(pieceId) {
   $("piece-body").placeholder = sessionStorage.getItem(`afterimage.prompt.${pieceId}`) || "Write here.";
   paper.fit();
   refreshTalk();
+
+  // Back to where the cursor was, if this page has been written on here.
+  const at = lastPlace(piece.piece_id, $("piece-body").value.length);
+  if (at !== null) $("piece-body").setSelectionRange(at, at);
 
   // Metadata fields (keep empty when null/unknown).
   $("m-displayed-sender").value = piece.displayed_sender || "";
@@ -429,10 +438,16 @@ async function openPiece(pieceId) {
   $("m-intentional-error").value = piece.intentional_error_note || "";
   $("m-chronology-note").value = piece.chronology_note || "";
 
+  suitHeading(piece);
   updateMetaSummary(piece);
   updateEditorStats();
   renderPlaylistEditor(piece);
   updateCenterVisibility();
+  if (at !== null && (another || writing) && state.viewMode === "edit" && document.body.dataset.room === "book") {
+    $("piece-body").focus({ preventScroll: true });
+    const down = paper.caretTop() - innerHeight * 0.44;
+    if (another && down > innerHeight * 0.3) $("editor-pane").scrollTop += down;
+  }
   $("citation-focus-strip").classList.add("hidden");
 
   // Highlight active row in sidebar without re-fetching.
@@ -454,14 +469,32 @@ async function openPiece(pieceId) {
   updateCompareScopeLabel();
 }
 
+/** Each kind of page is headed the way it would be: a letter by who it's from and to, an email by its subject. A title that
+    is already there is always shown, whatever the page is. */
+const TITLES = { prose: "A title, or nothing", note: "A title, or nothing", playlist: "Name this playlist" };
+function suitHeading(piece) {
+  const signed = ["letter", "email"].includes(piece.form);
+  const titled = !signed || Boolean($("piece-title").value.trim());
+  $("piece-title").placeholder = TITLES[piece.form] || "Title";
+  $("piece-title").classList.toggle("hidden", !titled);
+  $("btn-give-title").classList.toggle("hidden", titled);
+  $("piece-subject").classList.toggle("hidden", piece.form !== "email");
+  $("piece-subject").value = $("m-subject").value;
+  $("meta-summary-bar").classList.toggle("heads", piece.form === "letter" && !titled);
+}
+
 function updateMetaSummary(piece) {
-  const bits = [];
-  if (piece.displayed_sender) bits.push(`From ${piece.displayed_sender}`);
-  if (piece.addressee) bits.push(`To ${piece.addressee}`);
-  if (piece.city) bits.push(piece.city);
-  if (piece.delivery_status && piece.delivery_status !== "unknown") bits.push(piece.delivery_status.replace(/_/g, " "));
-  if (piece.written_time_label) bits.push(piece.written_time_label);
-  $("meta-summary-text").textContent = bits.length ? bits.join(" · ") : "";
+  const { displayed_sender: sender, addressee, form } = piece;
+  const heads = $("meta-summary-bar").classList.contains("heads");
+  const who = sender && addressee ? `${sender} to ${addressee}` : sender ? `From ${sender}` : addressee ? `To ${addressee}` : "";
+  const where = [piece.city, piece.written_time_label, piece.delivery_status !== "unknown" && piece.delivery_status?.replace(/_/g, " ")].filter(Boolean).join(" · ");
+  const ask = !who && ["letter", "email"].includes(form);
+  $("meta-who").textContent = who || (ask ? "Who is it from, and to?" : "");
+  $("meta-who").classList.toggle("ask", ask);
+  $("meta-where").textContent = where && !heads && (who || ask) ? ` · ${where}` : where;
+  $("meta-summary-bar").classList.toggle("empty", !who && !ask && !where);
+  const label = piece.written_time_label?.trim();
+  $("m-written-read").textContent = !label || piece.written_sort_key !== null ? "" : piece.written_read ? `Read as ${piece.written_read.said}, for time order.` : "Kept as it is. There's no year in it to sort by.";
 }
 
 function updateEditorStats() {
@@ -604,7 +637,7 @@ async function flushAutosave() {
       updateMetaSummary(updated);
     }
     const row = document.querySelector(`.piece-row[data-piece-id="${pieceId}"] .piece-row-title`);
-    if (row) row.textContent = updated.title || "Untitled";
+    if (row) row.textContent = updated.called;
   } catch (err) {
     state.dirty = true;
     $("save-status").textContent = "Not saved yet, still trying";
@@ -1148,6 +1181,19 @@ function bindGlobalEvents() {
   });
 
   $("btn-toggle-meta").addEventListener("click", () => $("meta-drawer").classList.toggle("hidden"));
+  $("meta-summary-bar").addEventListener("click", () => {
+    if ($("meta-drawer").classList.toggle("hidden")) return;
+    $(state.activePiece?.displayed_sender ? "m-written-label" : "m-displayed-sender").focus();
+  });
+  $("btn-give-title").addEventListener("click", () => {
+    $("piece-title").classList.remove("hidden");
+    $("btn-give-title").classList.add("hidden");
+    $("meta-summary-bar").classList.remove("heads");
+    updateMetaSummary(state.activePiece);
+    $("piece-title").focus();
+  });
+  $("piece-subject").addEventListener("input", () => { $("m-subject").value = $("piece-subject").value; scheduleAutosave(); });
+  $("m-subject").addEventListener("input", () => { $("piece-subject").value = $("m-subject").value; });
   $("btn-close-cfs").addEventListener("click", () => $("citation-focus-strip").classList.add("hidden"));
   $("btn-spellcheck-toggle").addEventListener("click", () => {
     const ta = $("piece-body");
@@ -1159,12 +1205,15 @@ function bindGlobalEvents() {
 
   // Autosave bindings (silent, never interrupts).
   $("piece-body").addEventListener("input", () => { paper.fit(); updateEditorStats(); scheduleAutosave(); });
+  for (const type of ["input", "keyup", "mouseup"]) $("piece-body").addEventListener(type, () => state.activePieceId && keepPlace(state.activePieceId, $("piece-body").selectionEnd));
   $("piece-title").addEventListener("input", scheduleAutosave);
   $("piece-form-select").addEventListener("change", async () => {
+    scheduleAutosave(); // choosing from a menu is a change like any other
     await flushAutosave();
     await loadManuscript(state.activePieceId);
   });
   $("piece-layer-select").addEventListener("change", async () => {
+    scheduleAutosave(); // choosing from a menu is a change like any other
     await flushAutosave();
     await loadManuscript(state.activePieceId);
   });

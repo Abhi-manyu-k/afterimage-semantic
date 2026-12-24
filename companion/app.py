@@ -53,6 +53,7 @@ from .models import (
     ReplyDraftRequest,
     SurpriseRequest,
 )
+from .pages import name_of, read_when
 from .recompute import RecomputeEngine
 from .safety import copy_before_update
 from .surprise import apply_connection_action, blind_compare, find_surprise, list_connections
@@ -129,15 +130,13 @@ class AppContext:
         settings = self.journal.settings()
         self.llm.set_endpoint(settings["llm_endpoint"], settings["llm_model"])
 
-    def wake_model(self, load: bool | None = None) -> bool:
-        """Start the connected model's app if it isn't running. Called when the app opens, never by tests.
-
-        On a small computer the model itself stays out of memory until somebody wants to talk to it, so that opening the
-        app to write isn't slowed down by it."""
+    def wake_model(self) -> bool:
+        """Start the connected model's app if it isn't running, and bring the model in. Only ever because the writer has
+        opened the companion or asked it something: opening Afterimage to write starts nothing."""
         settings = self.journal.settings()
         if not (settings["llm_enabled"] and settings["llm_with_app"]):
             return False
-        return self.keeper.wake(settings["llm_endpoint"], settings["llm_model"], load=not self.small if load is None else load)
+        return self.keeper.wake(settings["llm_endpoint"], settings["llm_model"])
 
     def active_llm(self) -> LocalLLMClient | None:
         return self.llm if bool(self.db.get_settings().get("llm_enabled", False)) else None
@@ -243,6 +242,8 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
             for layer in ("author_intention", "real_world_research", "rejected_draft")
         }
         deleted = [p for p in ctx.db.list_pieces(include_inactive=True) if not p.get("is_active")]
+        for p in (*active_manuscript, *(p for ps in non_manuscript.values() for p in ps), *deleted):
+            p["called"] = name_of(p)
         return {
             "project": ctx.db.project_name,
             "chapters": chapters,
@@ -298,6 +299,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         piece["playlist_versions"] = ctx.db.get_playlist_versions(piece_id) if piece["form"] == "playlist" else []
         piece["facets"] = ctx.recompute.get_facets(piece_id) if piece.get("is_active") and piece.get("epistemic_layer") == "manuscript" else {}
         piece["reply_drafts"] = list_reply_drafts(ctx.db, piece_id)
+        piece["written_read"] = read_when(piece["written_time_label"])
         return piece
 
     @app.patch("/api/pieces/{piece_id}")
@@ -307,7 +309,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
         if updated is None:
             raise HTTPException(status_code=404, detail="Piece not found.")
         ctx.recompute.recompute_piece(piece_id)
-        return updated
+        return {**updated, "called": name_of(updated), "written_read": read_when(updated["written_time_label"])}
 
     @app.post("/api/pieces/{piece_id}/checkpoint")
     def api_checkpoint_piece(piece_id: str, req: CheckpointRequest) -> dict[str, Any]:

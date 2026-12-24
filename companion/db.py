@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .config import DEFAULT_LLM_ENDPOINT, DEFAULT_PROJECT_NAME, get_data_dir, sanitize_project_name
+from .pages import name_of, read_when
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS project_settings (
@@ -289,6 +290,11 @@ def project_db_path(project_name: str, data_dir: Path | None = None) -> Path:
     root = get_data_dir(data_dir)
     safe = sanitize_project_name(project_name)
     return root / "projects" / f"{safe}.sqlite3"
+
+
+def _later(years: float) -> str:
+    whole = round(years)
+    return "A year or so later" if whole <= 1 else f"About {whole} years later"
 
 
 class CompanionDB:
@@ -1177,6 +1183,9 @@ class CompanionDB:
     def build_chronology_view(self) -> dict[str, Any]:
         """Return pieces ordered chronologically while preserving uncertain dates and gaps."""
         pieces = self.list_pieces(include_inactive=False, epistemic_layer="manuscript")
+        keys = ("event_sort_key", "written_sort_key", "received_sort_key")
+        # A writer who numbers time their own way ("1", "2.5") is left to it. Otherwise a date is read where one is written.
+        calendar = all(p[k] is None or 1000 <= p[k] < 2200 for p in pieces for k in keys)
         dated_events: list[dict[str, Any]] = []
         undated: list[dict[str, Any]] = []
         for idx, p in enumerate(pieces):
@@ -1187,16 +1196,17 @@ class CompanionDB:
                 ("received", "received_time_label", "received_sort_key"),
             ):
                 if p.get(key_col) is not None or p.get(label_key):
+                    read = read_when(p.get(label_key)) if calendar and p.get(key_col) is None else None
                     anchors.append(
                         {
                             "anchor_type": kind,
                             "label": p.get(label_key) or "",
-                            "sort_key": p.get(key_col),
+                            "sort_key": read["key"] if read else p.get(key_col),
                         }
                     )
             entry_base = {
                 "piece_id": p["piece_id"],
-                "title": p["title"] or "(Untitled)",
+                "title": name_of(p),
                 "form": p["form"],
                 "chapter_title": p["chapter_title"],
                 "reader_index": idx + 1,
@@ -1231,7 +1241,7 @@ class CompanionDB:
                         "from_key": prev_key,
                         "to_key": cur_key,
                         "span": round(cur_key - prev_key, 2),
-                        "note": "Unrecorded interval — no dates inferred.",
+                        "note": _later(cur_key - prev_key) if calendar else "Some time passes",
                     }
                 )
             timeline.append({"type": "piece", **item})

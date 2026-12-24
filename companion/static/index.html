@@ -103,6 +103,7 @@
 
     <section id="world" class="room unlit" aria-label="World">
       <nav id="world-index" aria-label="Who and what is in your world">
+        <div id="world-view" role="group" aria-label="How to see your world"><button type="button" value="lines" aria-pressed="true">Lines</button><button type="button" value="graph" aria-pressed="false">Graph</button></div>
         <div id="index-list"></div>
         <div id="world-tools">
           <button id="world-bring" type="button">Bring in notes</button>
@@ -122,6 +123,12 @@
           <div id="guide-actions"></div>
           <p id="world-reading" role="status"></p>
         </div>
+      </div>
+
+      <div id="world-graph">
+        <div id="graph-line" class="hidden" role="status"></div>
+        <p id="graph-none" class="hidden">When two of these names share a line, in a page or in an answer, they'll be joined here.</p>
+        <div id="graph-tools"><button id="graph-pages" type="button" aria-pressed="true">Pages and notes</button><button id="graph-tidy" type="button">Tidy up</button></div>
       </div>
 
       <aside id="world-side" aria-label="What you know" data-tab="know" inert>
@@ -313,15 +320,16 @@
           </div>
           <button id="btn-toggle-meta" class="meta-details-btn" type="button">Details</button>
         </div>
-        <input id="piece-title" class="title-input" type="text" placeholder="Untitled" aria-label="Title" dir="auto" autocomplete="off" />
-        <div id="meta-summary-bar" class="meta-summary-bar"><span id="meta-summary-text"></span></div>
+        <input id="piece-title" class="title-input" type="text" aria-label="Title" dir="auto" autocomplete="off" />
+        <input id="piece-subject" class="title-input hidden" type="text" placeholder="(no subject)" aria-label="Subject" dir="auto" autocomplete="off" />
+        <button id="meta-summary-bar" class="meta-summary-bar" type="button"><span id="meta-who" dir="auto"></span><span id="meta-where" dir="auto"></span></button>
         <div id="meta-drawer" class="meta-drawer hidden">
           <div class="meta-grid">
             <label>From<input id="m-displayed-sender" type="text" dir="auto" autocomplete="off" /></label>
             <label>To<input id="m-addressee" type="text" dir="auto" autocomplete="off" /></label>
             <label>Whose view<input id="m-viewpoint" type="text" dir="auto" autocomplete="off" /></label>
             <label>Place<input id="m-city" type="text" dir="auto" autocomplete="off" /></label>
-            <label>When it was written<input id="m-written-label" type="text" placeholder="the week of the storm" dir="auto" autocomplete="off" /></label>
+            <label>When it was written<input id="m-written-label" type="text" placeholder="3 May 1984, or the week of the storm" dir="auto" autocomplete="off" /><small id="m-written-read" class="meta-read"></small></label>
             <label>Did it arrive?<select id="m-delivery-status">
             <option value="unknown">Unknown</option>
             <option value="delivered">Delivered</option>
@@ -333,6 +341,7 @@
             <option value="shared_playlist">Shared playlist</option>
             </select></label>
           </div>
+          <button id="btn-give-title" class="link-btn hidden" type="button">Give it a title</button>
           <details class="meta-more">
             <summary>Timeline, evidence and threads</summary>
             <div class="meta-grid">
@@ -525,7 +534,7 @@
         <button id="model-off" class="button hidden" type="button">Turn companion off</button>
         <button id="model-details" class="button" type="button">Copy details for help</button>
       </div>
-      <div id="model-with-app" class="set-row hidden"><span>Start and stop the model with Afterimage</span><div class="choice" data-setting="llm_with_app"><button type="button" value="true">Yes</button><button type="button" value="false">No</button></div></div>
+      <div id="model-with-app" class="set-row hidden"><span>Let Afterimage wake and rest the model</span><div class="choice" data-setting="llm_with_app"><button type="button" value="true">Yes</button><button type="button" value="false">No</button></div></div>
       <div class="set-row"><span>Look things up when it isn't sure</span><div class="choice" data-setting="lookups"><button type="button" value="ask">Ask me first</button><button type="button" value="off">Never</button></div></div>
       <p class="set-why">It suggests a few words, and you can change them. Only those words go to Wikipedia, and only when you click.</p>
       <details>

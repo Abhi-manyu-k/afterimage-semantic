@@ -9,6 +9,7 @@ from typing import Any
 from .db import CompanionDB, new_id, utc_now
 from .llm import LocalLLMClient
 from .multilingual import split_sentences_with_spans
+from .pages import name_of
 
 
 def _norm_name(val: str | None) -> str:
@@ -36,7 +37,7 @@ def _citation_for_piece(piece: dict[str, Any], excerpt: str | None = None) -> di
                     "piece_id": piece["piece_id"],
                     "revision_id": piece.get("current_revision_id"),
                     "chapter_title": piece.get("chapter_title") or "",
-                    "piece_title": piece.get("title") or "(Untitled)",
+                    "piece_title": name_of(piece),
                     "form": piece.get("form"),
                     "excerpt": f"Track {tr['position']}: {tr['title']}" + (f" — {tr['artist']}" if tr.get("artist") else ""),
                     "char_start": None,
@@ -48,7 +49,7 @@ def _citation_for_piece(piece: dict[str, Any], excerpt: str | None = None) -> di
         "piece_id": piece["piece_id"],
         "revision_id": piece.get("current_revision_id"),
         "chapter_title": piece.get("chapter_title") or "",
-        "piece_title": piece.get("title") or "(Untitled)",
+        "piece_title": name_of(piece),
         "form": piece.get("form"),
         "excerpt": chosen,
         "char_start": start,
@@ -71,7 +72,7 @@ def _track_citation(piece: dict[str, Any], tr: dict[str, Any], note_suffix: str 
         "piece_id": piece["piece_id"],
         "revision_id": tr.get("revision_id") or piece.get("current_revision_id"),
         "chapter_title": piece.get("chapter_title") or "",
-        "piece_title": piece.get("title") or "(Untitled)",
+        "piece_title": name_of(piece),
         "form": "playlist",
         "excerpt": label,
         "char_start": None,
@@ -174,7 +175,7 @@ def analyze_perspective(
             elif disclosed:
                 could_know.append(
                     {
-                        "claim": f"Disclosed {piece['form']} ({piece.get('title') or 'Untitled'}) via: {piece.get('disclosure_route')}",
+                        "claim": f"Disclosed {piece['form']} ({name_of(piece)}) via: {piece.get('disclosure_route')}",
                         "reason": "Explicit disclosure route grants access.",
                         "private_informs_behavior": False,
                         "citation": base_cite,
@@ -185,7 +186,7 @@ def analyze_perspective(
                 shielded_piece_ids.append(pid)
                 remains_private.append(
                     {
-                        "claim": f"Hidden {piece['form']} ({piece.get('title') or 'Untitled'})",
+                        "claim": f"Hidden {piece['form']} ({name_of(piece)})",
                         "reason": f"Private/unsent ({delivery.replace('_', ' ')}) with no disclosure route to {perspective}.",
                         "citation": base_cite,
                         "piece_id": pid,
@@ -235,7 +236,7 @@ def analyze_perspective(
             if delivery == "sent_unconfirmed" and piece.get("received_sort_key") is None:
                 may_suspect.append(
                     {
-                        "claim": f"Possible unconfirmed {piece['form']}: {piece.get('title') or 'Untitled'}",
+                        "claim": f"Possible unconfirmed {piece['form']}: {name_of(piece)}",
                         "reason": "Delivery status is sent_unconfirmed with no recorded receipt.",
                         "citation": base_cite,
                         "piece_id": pid,
@@ -265,7 +266,7 @@ def analyze_perspective(
                     else:
                         could_know.append(
                             {
-                                "claim": f"Playlist v{heard_ver} ({piece.get('title') or 'Untitled'})",
+                                "claim": f"Playlist v{heard_ver} ({name_of(piece)})",
                                 "reason": f"Recipient heard version {heard_ver} before revision v{cur_ver}.",
                                 "provenance": "playlist_heard_version",
                                 "citation": base_cite,
@@ -292,7 +293,7 @@ def analyze_perspective(
             if not (piece.get("displayed_sender") or "").strip() or certainty in {"unknown", "deliberately_unknown"}:
                 could_know.append(
                     {
-                        "claim": f"Received {piece['form']} from unknown/unverified sender: {piece.get('title') or 'Untitled'}",
+                        "claim": f"Received {piece['form']} from unknown/unverified sender: {name_of(piece)}",
                         "reason": "Document reached this perspective, but authorship is unknown or unverified.",
                         "provenance": "received_unknown_sender",
                         "citation": base_cite,
@@ -301,7 +302,7 @@ def analyze_perspective(
                 )
                 may_suspect.append(
                     {
-                        "claim": f"Uncertain sender on '{piece.get('title') or 'Untitled'}'",
+                        "claim": f"Uncertain sender on '{name_of(piece)}'",
                         "reason": "No verified sender identity — cannot assume who created this document.",
                         "citation": base_cite,
                         "piece_id": pid,
@@ -362,7 +363,7 @@ def analyze_perspective(
                                 "piece_id": pid,
                                 "revision_id": piece.get("current_revision_id"),
                                 "chapter_title": piece.get("chapter_title") or "",
-                                "piece_title": piece.get("title") or "(Untitled)",
+                                "piece_title": name_of(piece),
                                 "form": piece.get("form"),
                                 "excerpt": sent,
                                 "char_start": start,
@@ -374,7 +375,7 @@ def analyze_perspective(
                     )
                 break
         if piece.get("delivery_status") == "delayed":
-            claim_text = f"Delay noticed around '{piece.get('title') or 'Untitled'}'"
+            claim_text = f"Delay noticed around '{name_of(piece)}'"
             key = (pid, claim_text)
             if key not in seen_suspect_keys:
                 seen_suspect_keys.add(key)
@@ -390,7 +391,7 @@ def analyze_perspective(
     return {
         "perspective": perspective,
         "target_piece_id": target_piece_id,
-        "target_piece_title": target.get("title") or "(Untitled)",
+        "target_piece_title": name_of(target),
         "respect_reader_order": respect_reader_order,
         "could_know": could_know,
         "private_to_self": private_to_self,

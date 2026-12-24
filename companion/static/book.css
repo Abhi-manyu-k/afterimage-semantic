@@ -913,3 +913,16 @@ input[type="checkbox"] { accent-color: var(--echo); }
 body.focus-mode .editor-pane { padding: 14vh 40px 0; }
 .exit-focus-pill { font-size: 13px; border: 0; border-radius: 9px; }
 @media (max-width: 1080px) { .top-bar #btn-focus-mode { display: none; } .frameless-select { max-width: 120px; } }
+
+/* What heads a page. For a letter, that is who it's from and to: it has no title unless it's given one. */
+.title-input { padding: 0 0 4px; }
+.meta-summary-bar { justify-content: flex-start; width: auto; max-width: 100%; margin: 0 -8px 22px; padding: 4px 8px; border-radius: 8px; text-align: start; line-height: 1.45; transition: background-color 0.15s, opacity 180ms ease; }
+.meta-summary-bar:hover { background: var(--wash); }
+.meta-summary-bar span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.meta-summary-bar.empty { visibility: hidden; margin-bottom: 0; padding: 0; height: 18px; }
+.meta-summary-bar.heads { display: block; margin-bottom: 26px; }
+.meta-summary-bar.heads #meta-who { display: block; font: 400 34px/1.2 var(--serif); letter-spacing: -0.018em; color: var(--ink); text-wrap: balance; }
+.meta-summary-bar.heads #meta-who.ask { color: var(--faint); }
+.meta-summary-bar.heads #meta-where:not(:empty) { display: block; margin-top: 6px; }
+.meta-read { font-size: 12px; color: var(--soft); letter-spacing: 0; min-height: 1.3em; }
+.meta-drawer .link-btn { margin-top: 14px; font-size: 13px; }

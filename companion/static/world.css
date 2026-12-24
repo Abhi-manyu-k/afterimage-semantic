@@ -97,6 +97,58 @@ body:not([data-model]) .guide-button.echo, [data-model="off"] .guide-button.echo
 }
 @media (max-width: 760px) { .side-open #world-main { visibility: hidden; } }
 
+/* The same connections from further away. The four colours are the four kinds, told apart by every kind of eye, and named by
+   the list on the left. */
+#world-view { display: flex; gap: 2px; margin: 0 0 8px; }
+#world-view button { padding: 4px 10px; border-radius: 8px; color: var(--soft); transition: color 0.15s, background-color 0.15s; }
+#world-view button:hover { color: var(--ink); }
+#world-view button[aria-pressed="true"] { color: var(--ink); background: rgba(214, 224, 242, 0.12); }
+.bare #world-view { display: none; }
+#world [data-kind="person"] { --dot: #d08b10; }
+#world [data-kind="place"] { --dot: #2aa98a; }
+#world [data-kind="thing"] { --dot: #b93a6c; }
+#world [data-kind="law"] { --dot: #8a80f4; }
+#world [data-kind="story"] { --dot: #a9b5cc; }
+#world-graph { display: none; }
+#world.graph { grid-template-columns: 250px minmax(0, 1fr); }
+@media (max-width: 1240px) { #world.graph { grid-template-columns: 200px minmax(0, 1fr); } }
+#world.graph :is(#world-main, #guide-toggle) { display: none; }
+#world.graph #world-index { visibility: visible; z-index: 1; }
+#world.graph #world-graph { display: block; position: relative; grid-column: 2; min-width: 0; height: 100vh; overflow: hidden; background: linear-gradient(90deg, transparent, rgba(12, 16, 30, 0.5) 60px); }
+#world.graph #index-list h2[data-kind]::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--dot); }
+#world-graph svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+#world-graph svg.holding { cursor: grabbing; }
+#world-graph .name, #world-graph .tied, #world-graph .sheetlet { cursor: pointer; }
+#world-graph :is(svg, g):focus { outline: none; }
+#world-graph .name:focus-visible .dot { stroke: var(--echo); stroke-width: 3; }
+.name .dot { fill: var(--dot); stroke: #0f1424; stroke-width: 2; }
+.name text { text-anchor: middle; font: 400 16px var(--serif); fill: #dfe5f0; paint-order: stroke; stroke: rgba(13, 17, 32, 0.85); stroke-width: 4px; stroke-linejoin: round; }
+.name.unsaid text { visibility: hidden; }
+.name.near text { visibility: visible; }
+.reach { fill: transparent; stroke: transparent; }
+.tied .reach { stroke-width: 18; }
+.tie { stroke: rgba(196, 208, 232, 0.42); stroke-linecap: round; }
+.to-page { stroke: rgba(196, 208, 232, 0.16); }
+.leaf { fill: #8793ab; }
+.sheetlet:hover .leaf, .sheetlet.picked .leaf { fill: #f1f4fa; }
+.name, .sheetlet, .tied, .to-page { transition: opacity 0.18s; }
+.looking :is(.name, .sheetlet, .tied, .to-page):not(.near) { opacity: 0.2; }
+.looking .near .tie, .tied:hover .tie { stroke: rgba(226, 234, 250, 0.85); }
+.looking .to-page.near { stroke: rgba(226, 234, 250, 0.45); }
+.name.picked .dot { stroke: #f1f4fa; }
+.name.picked text { fill: #fff; font-weight: 500; }
+.graph-tip { position: absolute; z-index: 2; max-width: 260px; transform: translate(-50%, 12px); padding: 5px 10px; border-radius: 8px; background: #161c2f; color: var(--ink); font: 400 15px/1.35 var(--serif); pointer-events: none; text-align: center; text-wrap: balance; }
+#graph-tools { position: absolute; left: 24px; bottom: 18px; display: flex; gap: 2px; }
+#graph-tools button { display: flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 8px; color: var(--soft); }
+#graph-tools button:hover { color: #fff; background: rgba(214, 224, 242, 0.1); }
+#graph-pages::before { content: ""; width: 7px; height: 9px; border-radius: 1.5px; border: 1.4px solid currentColor; box-sizing: border-box; }
+#graph-pages[aria-pressed="true"]::before { background: currentColor; }
+#graph-line, #graph-none { position: absolute; left: 24px; right: 24px; bottom: 58px; max-width: 560px; margin: 0 auto; }
+.side-open :is(#graph-line, #graph-none) { right: calc(min(400px, 92vw) + 24px); }
+#graph-line { max-height: 46vh; overflow-y: auto; border-radius: 14px; background: rgba(18, 23, 41, 0.97); box-shadow: 0 10px 40px rgba(4, 6, 18, 0.5); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+#graph-line:not(.stays) { pointer-events: none; }
+#graph-none { text-align: center; font: 400 17px/1.5 var(--serif); color: var(--soft); text-wrap: balance; pointer-events: none; }
+
 /* What is known about one of them */
 #world-side { position: absolute; z-index: 5; inset: 0 0 0 auto; width: min(400px, 92vw); display: flex; flex-direction: column; padding: calc(var(--bar) + 10px) 0 0; background: rgba(12, 16, 30, 0.96); transform: translateX(102%); visibility: hidden; transition: transform 0.26s var(--ease), visibility 0.26s; }
 .side-open #world-side { transform: none; visibility: visible; transition: transform 0.26s var(--ease), visibility 0s; } /* it can take the cursor as soon as it starts to open */

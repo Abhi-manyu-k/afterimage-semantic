@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
@@ -17,6 +18,7 @@ from companion.letters import OPEN_SPARKS, SPARKS, Letters, named
 from companion.letters_api import ABOUT_ALL, question, two_doors
 from companion.llm import READS, LocalLLMClient
 from companion.muse import build_messages
+from companion.pages import called, name_of, read_when
 from companion.tests.test_daily import Client, FakeModel
 from companion.tests.test_world import Base
 from companion.world import World
@@ -53,6 +55,57 @@ class LettersTest(Base):
         self.assertEqual(room.add("prose")["from"], "")
         turned = room.edit(page["id"], form="letter", **{"from": "Mara", "to": "Idris"})
         self.assertEqual((turned["form"], turned["body"]), ("letter", "A room, before anyone walks in."))
+
+    def test_a_page_without_a_title_is_called_by_how_it_begins(self) -> None:
+        for body, name in (
+            ("Dear Mara,\n\nI sold the boat for a jar. It was my last day.", "I sold the boat for a jar."),
+            ("Dear Mara,", "Dear Mara,"),
+            ("Then one long sentence goes on for a good while without ever stopping to breathe", "Then one long sentence goes on for a good…"),
+        ):
+            self.assertEqual(called({"title": "", "subject": None, "body": body}), name)
+        self.assertEqual([called({"title": "Oars", "body": "x"}), called({"title": "", "subject": "the ferry", "body": "x"}), name_of({"body": "", "form": "letter"})],
+                         ["Oars", "the ferry", "an empty letter"])
+        with Client(create_app(data_dir=self.dir)) as c:
+            chapter = c.post("/api/chapters", json={"title": "One"}).json()["chapter_id"]
+            made = c.post("/api/pieces", json={"chapter_id": chapter, "form": "letter", "title": "", "body": "Mara,\n\nThe lamp is out."}).json()
+            self.assertEqual([p["called"] for p in c.get("/api/manuscript").json()["pieces"]], ["The lamp is out."])
+            self.assertEqual(c.get("/api/search?q=lamp").json()["pieces"][0]["title"], "The lamp is out.")
+            self.assertEqual(c.get(f"/api/pieces/{made['piece_id']}").json()["title"], "")  # nothing was written into it
+
+    def test_dates_are_read_as_they_are_written_and_never_made_up(self) -> None:
+        for label, said in (
+            ("03.11.2026", "3 November 2026"), ("3/11/26", "3 November 2026"), ("11/23/2026", "23 November 2026"), ("2026-11-03", "3 November 2026"),
+            ("Tuesday, 3 Nov 2026, 11.40pm", "3 November 2026"), ("November 3rd, 2026", "3 November 2026"), ("November 2026", "November 2026"),
+            ("the winter of 1984", "1984"), ("the week of the storm", None), ("4 November", None), ("3:12", None), ("", None),
+        ):
+            read = read_when(label)
+            self.assertEqual(read and read["said"], said, label)
+        keys = [read_when(x)["key"] for x in ("2026", "November 2026", "03.11.2026", "3 Nov 2026, 11.40pm", "4/11/2026", "31.12.2026", "2027")]
+        self.assertEqual(keys, sorted(keys))
+        room = self.room()
+        for when, title in (("05.12.2026", "third"), ("12 May 2024", "first"), ("one night", "undated"), ("03.11.2026", "second")):
+            room.add("letter", title=title, when=when, body="The lamp.")
+        view = room.db.build_chronology_view()
+        self.assertEqual([e.get("title") or e["note"] for e in view["timeline"]], ["first", "About 2 years later", "second", "third"])
+        self.assertEqual([e["title"] for e in view["undated_or_relative"]], ["undated"])
+        # Somebody who numbers time their own way is left to it: their numbers and a year can't be put in one row.
+        piece = next(p for p in room.db.list_pieces() if p["title"] == "undated")
+        room.db.update_piece_autosave(piece["piece_id"], {"written_sort_key": 2.5})
+        self.assertEqual([e["title"] for e in room.db.build_chronology_view()["timeline"]], ["undated"])
+
+    def test_today_offers_to_carry_on_with_the_page_that_was_left(self) -> None:
+        app = create_app(data_dir=self.dir)
+        room = Letters(app.state.ctx.db)
+        room.begin("Mara", "Idris")
+        with Client(app) as c:
+            self.assertNotIn("page", [x["kind"] for x in c.get("/api/today/2031-04-02").json()["afterimages"]])
+            letter = room.add("letter", **{"from": "Mara", "to": "Idris"})
+            room.edit(letter["id"], body="Idris,\n\nThe ferry has stopped. I kept your key.\n\nMara")
+            first = c.get("/api/today/2031-04-02").json()["afterimages"][0]
+            self.assertEqual((first["line"], first["label"], first["piece"]), ("I kept your key.", "Carry on with your letter to Idris", letter["id"]))
+            time.sleep(0.005)
+            c.put("/api/days/2031-04-02", json={"body": "The plums, again."})  # a morning page came after it, so there is nothing to go back to
+            self.assertNotIn("page", [x["kind"] for x in c.get("/api/today/2031-04-02").json()["afterimages"]])
 
     def test_no_way_of_writing_is_pushed(self) -> None:
         room = self.room()

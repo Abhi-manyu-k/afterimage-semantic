@@ -160,7 +160,7 @@ function showLine({ fresh = true } = {}) {
   const el = $("afterimage-line");
   el.textContent = line.line;
   $("afterimage-source").textContent = line.label;
-  $("afterimage-source").disabled = !line.date && !line.owner && line.kind !== "letter";
+  $("afterimage-source").disabled = !line.date && !line.owner && !["letter", "page"].includes(line.kind);
   $("afterimage-another").classList.toggle("hidden", lines.length < 2);
   if (fresh) {
     el.classList.remove("appearing");
@@ -203,7 +203,7 @@ export async function openDay(date) {
   letters = got.letters;
   $("select-book").textContent = letters ? "Make it a piece" : "Copy to book";
   $("afterimage").classList.toggle("hidden", !isToday && Boolean(body.trim()));
-  showLine();
+  showLine({ fresh: document.body.classList.contains("ready") }); // as the app opens, it simply comes with the page
   sky.setDate(date);
   area().value = body;
   paper.fit();
@@ -215,7 +215,8 @@ export async function openDay(date) {
   showCount();
   $("page-scroll").scrollTop = 0;
   area().setSelectionRange(body.length, body.length);
-  if (body.trim()) followCaret(false);
+  // A page that fits is shown from its top. Only a long one opens at the line being written.
+  if (body.trim() && paper.caretTop() > innerHeight * 0.62) followCaret(false);
 }
 
 export function focusPage() { area().focus({ preventScroll: true }); }
@@ -247,7 +248,7 @@ async function selectionToStar() {
   const { text } = paper.selection;
   hideBar();
   const made = await attempt(() => send("POST", "/api/world/stars", { body: text.trim(), source: "today" }));
-  if (made) showToast(made.already ? "That one is already in your sky." : "It's a star now.", made.star_id && { label: "See it", run: () => goTo("world", made.star_id) });
+  if (made) showToast(made.already ? "That one is already in World." : "In World now.", made.star_id && { label: "See it", run: () => goTo("world", made.star_id) });
 }
 
 async function selectionToBook() {
@@ -422,7 +423,11 @@ export function initToday(deps) {
   $("select-book").onclick = selectionToBook;
   $("afterimage-another").onclick = () => { lineAt = (lineAt + 1) % lines.length; showLine(); focusPage(); };
   $("afterimage-ask").onclick = askOpening;
-  $("afterimage-source").onclick = () => (lines[lineAt].kind === "letter" ? goTo("letters", "loose") : lines[lineAt].owner ? goTo("world", lines[lineAt].owner) : goTo("today", lines[lineAt].date));
+  $("afterimage-source").onclick = () => {
+    const line = lines[lineAt];
+    if (line.kind === "page") return goTo(letters && localStorage.getItem("afterimage.desk") !== "book" ? "letters" : "book", line.piece);
+    return line.kind === "letter" ? goTo("letters", "loose") : line.owner ? goTo("world", line.owner) : goTo("today", line.date);
+  };
   $("afterimage-bring").onclick = () => goTo("world", "gather");
   $("page-back").onclick = () => goTo("today", todayDate());
   $("margin-close").onclick = () => setMargin(false);
