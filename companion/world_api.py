@@ -198,7 +198,7 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
         w = world()
         star = known(lambda: w.star(star_id))
         return {"id": star_id, "title": star["title"], "body": star["body"], "source": star["source"], "question": star["question"],
-                "owner": star["owner_id"], "figures": w.linked([star], w.figures())[star_id]}
+                "owner": star["owner_id"], "figures": w.linked([star], w.figures())[star_id], "page": min(w.now().again.pages.get(star_id, ("",)))}
 
     @app.patch("/api/world/stars/{star_id}")
     def edit_star(star_id: str, req: StarEdit) -> dict[str, Any]:

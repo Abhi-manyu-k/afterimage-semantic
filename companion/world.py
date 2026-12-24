@@ -248,15 +248,19 @@ def mentions(name: str, kind: str = "") -> re.Pattern[str]:
     return re.compile(rf"(?<![{_MARK}]){found}(?![{_MARK}])", flags)
 
 
+def _words(text: str) -> list[str]:
+    return re.findall(rf"[{_MARK}]+", text.casefold().replace("’", "").replace("'", ""))
+
+
 class Heard:
     """What one text says, worked out once and kept: its lines, who it names, and what in it looks like a name. A book is
     read again after every change, and nearly all of it is the same as before."""
 
-    __slots__ = ("text", "_lines", "_sentences", "_names", "_says", "_own", "_capitals", "_everyday", "_places")
+    __slots__ = ("text", "_lines", "_sentences", "_names", "_says", "_own", "_capitals", "_everyday", "_places", "_keys", "_runs")
 
     def __init__(self, text: str):
         self.text = text
-        self._lines = self._sentences = self._capitals = self._everyday = self._places = None
+        self._lines = self._sentences = self._capitals = self._everyday = self._places = self._keys = self._runs = None
         self._names: dict[tuple[str, str], bool] = {}
         self._says: dict[tuple[str, str], frozenset[int]] = {}
         self._own: dict[tuple[str, str], tuple[tuple[int, str, str, int], ...]] = {}
@@ -299,6 +303,21 @@ class Heard:
                     out.append((n, line, f"own-{print_[:10]}", int(print_[10:14], 16)))
             self._own[key] = tuple(out)
         return self._own[key]
+
+    @property
+    def keys(self) -> tuple[str, ...]:
+        """Its lines by their words alone, so that a line is the same line whichever way its quotation marks lean."""
+        if self._keys is None:
+            self._keys = tuple(" ".join(_words(line)) for line, _, _ in self.lines)
+        return self._keys
+
+    @property
+    def runs(self) -> frozenset[int]:
+        """Every three words in a row. Two versions of one page share many of these; two pages hardly any."""
+        if self._runs is None:
+            words = _words(self.text)
+            self._runs = frozenset(map(hash, zip(words, words[1:], words[2:])))
+        return self._runs
 
     @property
     def everyday(self) -> Counter[str]:
@@ -410,6 +429,59 @@ def find_places(texts: list[str]) -> dict[str, int]:
     return dict(seen)
 
 
+class _Notes:
+    """How much of each note a page holds. A page is only compared again when it has changed."""
+
+    def __init__(self, bodies: tuple[str, ...]):
+        self.holding: dict[int, list[int]] = defaultdict(list)
+        self.seen: dict[str, Counter[int]] = {}
+        for i, body in enumerate(bodies):
+            for run in heard(body).runs:
+                self.holding[run].append(i)
+
+    def on(self, page: str) -> Counter[int]:
+        if page not in self.seen:
+            if len(self.seen) > 3000:
+                self.seen.clear()
+            self.seen[page] = Counter(i for run in heard(page).runs if run in self.holding for i in self.holding[run])
+        return self.seen[page]
+
+
+_notes = lru_cache(maxsize=2)(_Notes)
+
+
+class Again:
+    """What was in a note first and is on a page of the book now. A letter is often begun in Notes and finished here. That is
+    one letter, however much of it has changed since, and the page is the one that counts."""
+
+    def __init__(self, stars: list[dict[str, Any]]):
+        pages = [(s["star_id"], heard(s["body"])) for s in stars if s["source"] == "piece" and s["body"]]
+        notes = [(s["star_id"], heard(s["body"])) for s in stars if s["source"] != "piece" and not s["owner_id"] and not s["question_key"]]
+        self.pages: dict[str, set[str]] = {}  # a note → the pages it became
+        self.lines: dict[str, frozenset[int]] = {}  # a note → which of its lines are word for word on some page
+        if not pages or not notes:
+            return
+        said = {key: page_id for page_id, page in pages for key in page.keys}
+        known = _notes(tuple(note.text for _, note in notes))
+        shared: dict[int, dict[str, int]] = defaultdict(dict)
+        for page_id, page in pages:
+            for i, n in known.on(page.text).items():
+                if n >= 3:
+                    shared[i][page_id] = n
+        size = {page_id: len(page.runs) for page_id, page in pages}
+        for i, (star_id, note) in enumerate(notes):
+            same = frozenset(n for n, key in enumerate(note.keys) if key in said)
+            whole = len(note.runs)
+            # Most of it is there; or a good part is, and the page isn't just a piece cut out of something longer.
+            became = {p for p, n in shared[i].items() if n >= max(3, 0.6 * whole) or (n >= max(6, 0.2 * whole) and whole <= 1.5 * size[p])}
+            if not became and same and len(same) == len(note.keys):
+                became = {said[key] for key in note.keys}
+            if became:
+                self.pages[star_id] = became
+            if same:
+                self.lines[star_id] = same
+
+
 class Reading:
     """The whole book as it stands at one moment: every scrap, everyone in it, and what follows from the two. What takes
     longer to work out waits until somebody asks."""
@@ -417,7 +489,8 @@ class Reading:
     def __init__(self, world: "World"):
         self._world, self._lock = world, threading.RLock()
         self.stars, self.figures = world.scraps(), world.figures()
-        self.links = world.linked(self.stars, self.figures)
+        self.again = Again(self.stars)
+        self.links = world.linked(self.stars, self.figures, self.again)
         self.star = {star["star_id"]: star for star in self.stars}
         self._threads: list[dict[str, Any]] | None = None
         self._names: list[dict[str, Any]] | None = None
@@ -426,14 +499,14 @@ class Reading:
     def threads(self) -> list[dict[str, Any]]:
         with self._lock:
             if self._threads is None:
-                self._threads = self._world.threads(self.stars, self.figures, self.links)
+                self._threads = self._world.threads(self.stars, self.figures, self.links, self.again)
             return self._threads
 
     @property
     def names(self) -> list[dict[str, Any]]:
         with self._lock:
             if self._names is None:
-                self._names = self._world.candidates(self.stars, self.figures)
+                self._names = self._world.candidates([s for s in self.stars if s["star_id"] not in self.again.pages], self.figures)
             return self._names
 
 
@@ -471,9 +544,7 @@ class World:
 
     def scraps(self) -> list[dict[str, Any]]:
         """Everything there is to go on: what was brought in or said here, and every page of the book."""
-        stars = self.stars()
-        here = {s["fingerprint"] for s in stars if s["fingerprint"]}
-        return stars + [p for p in self.pieces() if p["fingerprint"] not in here]
+        return self.stars() + self.pieces()
 
     def empty(self) -> bool:
         """Nothing brought in, nobody made up, and nothing written yet."""
@@ -498,12 +569,14 @@ class World:
                 return figure
         raise KeyError(figure_id)
 
-    def linked(self, stars: list[dict[str, Any]], figures: list[dict[str, Any]]) -> dict[str, list[str]]:
-        """star_id → the figures it is about: its owner, anyone it names, and anyone the writer tied it to."""
+    def linked(self, stars: list[dict[str, Any]], figures: list[dict[str, Any]], again: Again | None = None) -> dict[str, list[str]]:
+        """star_id → the figures it is about: its owner, anyone it names, and anyone the writer tied it to. A note that has
+        become a page is only still about those who aren't on that page."""
         with self.db.read() as conn:
             chosen = {(r["star_id"], r["figure_id"]): r["state"] for r in conn.execute("SELECT * FROM world_links")}
         called = [(f["figure_id"], [(n, f["kind"]) for n in (f["name"], *f["aliases"]) if n and f["kind"] != "law"]) for f in figures]
-        out = {}
+        out, called_as = {}, dict(called)
+        again = again or Again([])
         for star in stars:
             texts = [heard(t) for t in (star["title"], star["body"], star.get("also", "")) if t]
             here = []
@@ -511,7 +584,13 @@ class World:
                 state = chosen.get((star["star_id"], figure_id))
                 if star["owner_id"] == figure_id or star["question_key"] == f"pair-{figure_id}" or state == "on" or (state != "off" and any(t.names(*n) for n in names for t in texts)):
                     here.append(figure_id)
+            if same := again.lines.get(star["star_id"]):  # a line that is on a page now has been counted there
+                title, page = heard(star["title"]), heard(star["body"])
+                here = [i for i in here if chosen.get((star["star_id"], i)) == "on" or any(title.names(*n) or page.says(*n) - same for n in called_as[i])]
             out[star["star_id"]] = here
+        for star_id, pages in again.pages.items():
+            there = {i for page in pages for i in out[page]}
+            out[star_id] = [i for i in out[star_id] if i not in there]
         return out
 
     @staticmethod
@@ -526,13 +605,14 @@ class World:
         who += f" to {star['to']}" if star["to"] and star["from"] and kind != "Page" else ""
         return " · ".join(x for x in (who, star["title"], star["place"]) if x)
 
-    def threads(self, stars: list[dict[str, Any]] | None = None, figures: list[dict[str, Any]] | None = None, links: dict[str, list[str]] | None = None) -> list[dict[str, Any]]:
+    def threads(self, stars: list[dict[str, Any]] | None = None, figures: list[dict[str, Any]] | None = None, links: dict[str, list[str]] | None = None, again: Again | None = None) -> list[dict[str, Any]]:
         """Who and what the writer has put together, each with the lines that do it. Most often first, then most recent."""
         if stars is None and figures is None:
             return self.now().threads
         stars = self.scraps() if stars is None else stars
         figures = self.figures() if figures is None else figures
-        links = self.linked(stars, figures) if links is None else links
+        again = Again(stars) if again is None else again
+        links = self.linked(stars, figures, again) if links is None else links
         order = {f["figure_id"]: i for i, f in enumerate(figures)}
         called = {f["figure_id"]: [(n, f["kind"]) for n in (f["name"], *f["aliases"]) if n] if f["kind"] != "law" else [] for f in figures}
 
@@ -560,11 +640,11 @@ class World:
             if len(here) < 2:
                 continue
             page = heard(star["body"])
-            lines, label = page.lines, self.label(star)
+            lines, label, same = page.lines, self.label(star), again.lines.get(star["star_id"], frozenset())
             # "Dear Idris," puts nobody together. A line has to say something.
-            says = {i: {n for name in called[i] for n in page.says(*name) if star["owner_id"] or len(lines[n][0].split()) > 2} for i in here}
+            says = {i: {n for name in called[i] for n in page.says(*name) - same if star["owner_id"] or len(lines[n][0].split()) > 2} for i in here}
             whose = {i for i in here if star["owner_id"] == i or (star["star_id"], i) in tied or names(i, star["title"]) or names(i, star.get("from", ""))}
-            opening = next((line for line, _, _ in lines if len(line.split()) >= 4), "")
+            opening = next((line for n, (line, _, _) in enumerate(lines) if n not in same and len(line.split()) >= 4), "")
             for x, a in enumerate(here):
                 for b in here[x + 1:]:
                     both = says[a] & says[b]
@@ -636,7 +716,7 @@ class World:
         called = [(n, f["kind"]) for f in self.figures() for n in (f["name"], *f["aliases"]) if n and f["kind"] != "law"]
         for star in self.scraps():
             page = heard(star["body"])
-            page.lines, page.capitals, page.everyday, page.places
+            page.lines, page.capitals, page.everyday, page.places, page.keys, page.runs
             for name in called:
                 page.names(*name)
             time.sleep(pause)
@@ -657,7 +737,7 @@ class World:
                 {
                     "id": s["star_id"], "title": s["title"], "source": s["source"], "owner": s["owner_id"],
                     "words": len(s["body"].split()), "excerpt": " ".join(s["body"].split())[:180], "called": page_name(s, 60),
-                    "figures": links[s["star_id"]],
+                    "figures": links[s["star_id"]], "page": min(now.again.pages.get(s["star_id"], ("",))),
                 }
                 for s in stars
             ],
@@ -681,8 +761,8 @@ class World:
 
         def told(star: dict[str, Any]) -> list[str]:
             """The sentences that name them. If it is about them without saying so, how it opens."""
-            page = heard(star["body"])
-            full = [n for n, (line, _, _) in enumerate(page.lines) if len(line.split()) > 2] or range(len(page.lines))  # "Dear Idris," says nothing
+            page, same = heard(star["body"]), now.again.lines.get(star["star_id"], ())
+            full = [n for n, (line, _, _) in enumerate(page.lines) if len(line.split()) > 2 and n not in same] or range(len(page.lines))  # "Dear Idris," says nothing
             says = {n for name in called for n in page.says(*name)}
             return [shorten(page.lines[n][0]) for n in ([n for n in full if n in says] or full[:1])]
 
@@ -810,7 +890,7 @@ class World:
                 steps.append((56, {"kind": "new", "key": "new:law", "new_kind": "law", "question": "What does everyone in this world know, and nobody say?",
                                    "why": "Every world runs on something unspoken, whether it has dragons or a housing board."}))
             if figures:
-                loose = sorted((s for s in stars if s["source"] != "piece" and not links[s["star_id"]] and not s["owner_id"]), key=lambda s: -min(len(s["body"]), 600))
+                loose = sorted((s for s in stars if s["source"] != "piece" and not links[s["star_id"]] and not s["owner_id"] and s["star_id"] not in now.again.pages), key=lambda s: -min(len(s["body"]), 600))
                 for i, s in enumerate(loose[:6]):
                     steps.append((52 - i * 3, {"kind": "loose", "key": f"loose:{s['star_id']}", "star_id": s["star_id"], "title": s["title"], "body": s["body"][:420]}))
             ready = [p for p in people if len(done[p["figure_id"]]) >= 2]

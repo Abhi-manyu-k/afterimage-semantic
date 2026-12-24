@@ -52,7 +52,7 @@ async function refresh(fresh = "") {
 
 const make = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e; };
 const said = (id) => (id === "story" ? "Your story" : figure(id)?.said || "");
-const drifting = () => world.stars.filter((s) => !s.figures.length && !s.owner && s.source !== "piece");
+const drifting = () => world.stars.filter((s) => !s.figures.length && !s.owner && !s.page && s.source !== "piece");
 
 function nameButton(id, label = figure(id).name) {
   const b = make("button", { type: "button", textContent: label, dir: "auto", onclick: () => attempt(() => (subject === id ? closeSide() : openFigure(id))) });
@@ -150,10 +150,21 @@ function together(about, fresh) {
   const here = world.threads.filter((t) => !about || t.a === about || t.b === about);
   const shown = new Set();
   const rows = [];
-  for (const t of here) {
+  if (about) {
+    // One line can tie this name to several others. It is one thing that was said, so it is shown once, under all of them.
+    const said = new Map();
+    for (const t of here) for (const e of t.lines) {
+      if (!said.has(e.line)) said.set(e.line, { t, e, who: [] });
+      said.get(e.line).who.push(t.a === about ? t.b : t.a);
+    }
+    const alike = {};
+    for (const s of said.values()) (alike[s.who.join()] ??= []).push(s);
+    for (const some of Object.values(alike)) rows.push(thread(some[0].t, some.map((s) => s.e), about, fresh, some[0].who));
+  }
+  for (const t of about ? [] : here) {
     // One line can hold several names. It is shown once, for the pair it says most about.
-    const lines = about ? t.lines : [...t.lines].sort((x, y) => shown.has(x.line) - shown.has(y.line));
-    if (!about && shown.has(lines[0].line)) continue;
+    const lines = [...t.lines].sort((x, y) => shown.has(x.line) - shown.has(y.line));
+    if (shown.has(lines[0].line)) continue;
     shown.add(lines[0].line);
     rows.push(thread(t, lines, about, fresh));
   }
@@ -170,15 +181,15 @@ function together(about, fresh) {
   return out;
 }
 
-function thread(t, lines, about, fresh) {
+function thread(t, lines, about, fresh, names = [t.a, t.b]) {
   const one = (e) => [
     make("button", { type: "button", className: "thread-line", textContent: `“${e.line}”`, dir: "auto", onclick: () => attempt(() => (e.star ? openStar(e.star, e.line) : openFigure(figure(t.a).kind === "law" ? t.a : t.b))) }),
     make("p", { className: "thread-from", textContent: e.label, dir: "auto" }),
   ];
   // A way of this world is its own line, so it is not written out twice.
-  const who = [t.a, t.b].filter((id) => id !== about && figure(id).name !== lines[0].line);
+  const who = names.filter((id) => id !== about && figure(id).name !== lines[0].line);
   const row = make("article", { className: "thread" }, ...one(lines[0]));
-  if (who.length) row.prepend(make("p", { className: "thread-names" }, ...who.flatMap((id, i) => (i ? [" and ", nameButton(id)] : [nameButton(id)]))));
+  if (who.length) row.prepend(make("p", { className: "thread-names" }, ...who.flatMap((id, i) => (i ? [i === who.length - 1 ? " and " : ", ", nameButton(id)] : [nameButton(id)]))));
   if (fresh && lines.some((e) => e.star === fresh)) row.classList.add("fresh");
   if (lines.length > 1) {
     const more = make("button", { type: "button", className: "thread-more", textContent: lines.length === 2 ? "One more line" : `${lines.length - 1} more lines` });
@@ -383,7 +394,8 @@ function nameSomething(starId = "") {
 }
 
 async function writeScene(prompt = "", { title = "", body = "" } = {}) {
-  if (world.letters) return startPiece({ body }, prompt);
+  // Notes calls a letter "Dear Idris,". That is its first line, and it goes along with the rest.
+  if (world.letters) return startPiece(/[,،:]$/.test(title.trim()) ? { body: `${title.trim()}\n\n${body}` } : { title, body }, prompt);
   const made = await attempt(() => send("POST", "/api/world/scene", { title, body }));
   if (!made) return;
   if (prompt) sessionStorage.setItem(`afterimage.prompt.${made.piece_id}`, prompt);
@@ -536,7 +548,7 @@ export async function openStar(id, line = "") {
   openSide("star");
   if ($("world").classList.contains("graph")) graph.pick(id);
   $("world-side").dataset.kind = "haze";
-  $("star-source").textContent = SOURCE[star.source] || "";
+  $("star-source").textContent = (SOURCE[star.source] || "") + (star.page ? ", and a page of its own now" : "");
   $("star-title").textContent = star.title;
   $("star-body").replaceChildren(page ? make("p", { className: "star-page", dir: "auto" }, ...withLine(star.body, line)) : editable(id, star.body, "This note"));
   $("star-scroll").scrollTop = 0;
@@ -553,8 +565,8 @@ export async function openStar(id, line = "") {
     });
     return b;
   }), Object.assign(document.createElement("button"), { type: "button", className: "add", textContent: "Someone new…", onclick: () => nameSomething(id) }));
-  $("star-scene").onclick = () => (page ? goTo(world.letters ? "letters" : "book", id) : writeScene("", { title: star.title, body: star.body }));
-  $("star-scene").textContent = page ? "Open the page" : world.letters ? "Make it a piece" : "Open as a page in the book";
+  $("star-scene").onclick = () => (page || star.page ? goTo(world.letters ? "letters" : "book", star.page || id) : writeScene("", { title: star.title, body: star.body }));
+  $("star-scene").textContent = page || star.page ? "Open the page" : world.letters ? "Make it a piece" : "Open as a page in the book";
   $("star-remove").classList.toggle("hidden", page);
   $("star-remove").onclick = () => attempt(() => removeStar(id));
 }
