@@ -70,6 +70,11 @@ def _wait_for_health(url: str, timeout: float = 10.0) -> dict:
     raise RuntimeError(f"Afterimage server did not respond on {url}/api/health: {last_err}")
 
 
+def _page_address(url: str) -> str:
+    """Where the window opens. Naming the version means a page kept by the Mac from an earlier one is never shown instead."""
+    return f"{url}/?v={__version__}"
+
+
 def _find_chromium_app() -> str | None:
     if sys.platform != "darwin":
         return None
@@ -191,7 +196,7 @@ def main() -> None:
             webview = None
 
         if webview is not None:
-            _open_native_window(webview, url)
+            _open_native_window(webview, _page_address(url))
             return
 
         # 2. Fallback: chromeless standalone app window via installed Chromium browser.
@@ -210,15 +215,15 @@ def main() -> None:
             # Its own profile keeps this a separate process. Otherwise an already open browser takes
             # the window over, this child exits at once, and the server would stop under the page.
             child = subprocess.Popen([
-                browser_bin, f"--app={url}", "--new-window", "--no-first-run", "--no-default-browser-check",
+                browser_bin, f"--app={_page_address(url)}", "--new-window", "--no-first-run", "--no-default-browser-check",
                 f"--user-data-dir={resolved_data / 'window'}",
             ])
         else:
             print(f"Afterimage v{__version__} listening on {url} (browser mode; press Ctrl+C to quit)")
             if sys.platform == "darwin":
-                subprocess.Popen(["open", url])
+                subprocess.Popen(["open", _page_address(url)])
             else:
-                webbrowser.open(url)
+                webbrowser.open(_page_address(url))
 
         while not stop_event.is_set():
             if child is not None and child.poll() is not None:

@@ -1,4 +1,4 @@
-# Afterimage Companion (v0.8.0) — UI & Engineering Handover
+# Afterimage Companion (v0.8.1) — UI & Engineering Handover
 
 A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
 
@@ -79,7 +79,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 
 | File | Role |
 |---|---|
-| `companion/__init__.py` | Package version (`__version__ = "0.8.0"`). |
+| `companion/__init__.py` | Package version (`__version__ = "0.8.1"`). |
 | `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
@@ -108,7 +108,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/io_formats.py` | Readable Markdown export (`reader` / `chronology`) and lossless JSON export/import preserving IDs, revisions, playlist duplicates/gaps/versions, uncertainty, privacy, dismissed pairs, and preference state. |
 | `companion/evaluation.py` | Generic acceptance evaluator reading external bundle + answer key outside DB, prompts, and indexes. |
 | `companion/mac/` | `launch_mac.py` (`pywebview` → chromeless Chromium app window → browser fallback, `--dry-run`), `build_mac_app.sh` (`.app` bundle builder), `install_mac.command` (one-click macOS installer), `get.sh` (the one-line install and update), `app_icon.svg`. |
-| `companion/tests/` | `test_companion.py` (20: manuscript, launcher, installer), `test_daily.py` (15: journal, companion, saving, access), `test_world.py` (21: World, import, model starting and stopping, using stand-ins) `test_letters.py` (19: Pieces, voices, what the model is shown and how it is asked) and `test_listener.py` (13: the listener and looking things up, with stand-ins for both). |
+| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (15: journal, companion, saving, access), `test_world.py` (21: World, import, model starting and stopping, using stand-ins) `test_letters.py` (19: Pieces, voices, what the model is shown and how it is asked) and `test_listener.py` (13: the listener and looking things up, with stand-ins for both). |
 
 ---
 
