@@ -71,18 +71,23 @@ function waved(add) {
 
 async function nextSpark() {
   const mine = ++turn;
-  let got = (await send("POST", "/api/letters/spark", { skip: waved() })).spark;
-  if (!got) { localStorage.removeItem(wavedKey()); got = (await send("POST", "/api/letters/spark", { skip: [] })).spark; }
-  if (mine === turn) offer(got);
+  let got = await send("POST", "/api/letters/spark", { skip: waved() });
+  if (!got.spark) { localStorage.removeItem(wavedKey()); got = await send("POST", "/api/letters/spark", { skip: [] }); }
+  if (mine !== turn) return;
+  offer(got.spark);
+  $("ends-open").textContent = got.ends > 1 ? `All ${got.ends} loose ends` : got.ends && !spark?.quote ? "One loose end" : "";
 }
 
 function offer(next) {
   if (spark && next?.key === spark.key && next.line === spark.line) return;
   const first = !spark;
   spark = next;
+  $("spark-quote").replaceChildren(...(spark?.quote ? [`“${spark.quote}”`, el("span", { textContent: spark.where })] : []));
   $("spark-line").textContent = spark?.line || "Start anywhere.";
   $("spark-why").textContent = spark?.why || "";
-  $("spark-write").textContent = spark?.reply_to ? `Write ${other(find(spark.reply_to)?.from)}'s answer` : spark?.form && spark.form !== "prose" ? `Write it as ${A_FORM[spark.form]}` : "Write it";
+  $("spark-leave").classList.toggle("hidden", !spark?.quote);
+  $("spark-forms").classList.toggle("hidden", Boolean(spark?.carry));
+  $("spark-write").textContent = spark?.carry ? "Carry on" : spark?.reply_to ? `Write ${other(find(spark.reply_to)?.from)}'s answer` : spark?.form && spark.form !== "prose" ? `Write it as ${A_FORM[spark.form]}` : "Write it";
   for (const b of $("spark-forms").querySelectorAll("[value]")) b.hidden = b.value === (spark?.form || "prose");
   $("spark").classList.remove("arriving");
   if (first) return;
@@ -147,10 +152,43 @@ export async function write(details = {}, prompt = "") {
 /** Write what is being offered, as whatever the writer likes. It is a plain page unless something says otherwise. */
 const writeSpark = (as) => {
   if (!spark) return write({ form: as || "prose" });
-  const { key, form: offered, line, from: sender, reply_to, place } = spark;
+  const { key, form: offered, line, from: sender, reply_to, place, quote, carry } = spark;
+  if (carry) return attempt(() => openPiece(carry));
   const form = as || offered || "prose";
-  return write({ form, spark: key, ...(form === "prose" ? {} : { sender }), ...(reply_to ? { reply_to } : {}), ...(place ? { place } : {}) }, line);
+  return write({ form, spark: key, ...(form === "prose" ? {} : { sender }), ...(reply_to ? { reply_to } : {}), ...(place ? { place } : {}) }, quote ? `“${quote}” ${line}` : line);
 };
+
+// Loose ends ----------------------------------------------------------
+// What the writer put off, turned away from or never said. Found by their own turns of phrase, never by the model.
+
+const whereItIs = (end) => attempt(() => (end.piece || end.page ? openPiece(end.piece || end.page) : goTo("world", end.star)));
+
+async function leaveLoose(key, after) {
+  if (!await attempt(() => send("POST", "/api/letters/ends", { key }))) return;
+  showToast("Left loose. It won't be asked about again.", { label: "Undo", run: () => attempt(async () => { await send("POST", "/api/letters/ends", { key, on: false }); await after(); }) });
+  await after();
+}
+
+async function drawEnds() {
+  const box = $("letters-ends");
+  const { ends } = await api("/api/letters/ends");
+  $("ends-list").replaceChildren(...ends.map((e) => {
+    const away = (run) => () => { box.close(); run(); };
+    const follow = () => (e.kind === "halfway" ? whereItIs(e) : write({ form: "prose", spark: e.key }, `“${e.quote}” ${e.question}`));
+    return el("div", { className: "end" },
+      el("button", { type: "button", className: "end-line", dir: "auto", textContent: `“${e.quote}”`, title: "Open the page it is on", onclick: away(() => whereItIs(e)) }),
+      el("p", { className: "end-from", dir: "auto", textContent: e.where }),
+      el("p", { className: "end-ask", textContent: e.question }),
+      el("div", { className: "end-do" }, button(e.kind === "halfway" ? "Carry on" : "Follow it", away(follow)), button("Leave it loose", () => leaveLoose(e.key, async () => { if (box.open) await drawEnds(); await nextSpark(); }))));
+  }));
+  if (!ends.length) $("ends-list").replaceChildren(el("p", { className: "end end-from", textContent: "Nothing is hanging just now. When you put something off, or stop halfway, it will wait here." }));
+}
+
+export const showEnds = () => attempt(async () => {
+  await drawEnds();
+  if (!$("letters-ends").open) $("letters-ends").showModal();
+  $("letters-ends").scrollTop = 0;
+});
 
 // Writing -------------------------------------------------------------
 
@@ -738,6 +776,7 @@ async function askCompanion() {
 export async function showLetters(id) {
   adopt(await latest("/api/letters"));
   if (!room.ready) { show("loose"); return; }
+  if (id === "ends") { show("loose"); await nextSpark(); return showEnds(); }
   if (id === "new") { show("loose"); await nextSpark(); return write({ form: "prose" }); }
   if (["order", "read", "loose"].includes(id)) { show(id); if (id === "loose") await nextSpark(); return; }
   if (id && find(id)) return openPiece(id);
@@ -788,6 +827,11 @@ export function initLetters(deps) {
   $("spark-write").onclick = () => writeSpark();
   $("spark-other").onclick = () => { if (spark && spark.key !== "asked") waved(spark.key); attempt(nextSpark); };
   $("spark-ask").onclick = askCompanion;
+  $("spark-leave").onclick = () => leaveLoose(spark.key, nextSpark);
+  $("spark-quote").onclick = () => whereItIs(spark);
+  $("ends-open").onclick = showEnds;
+  $("ends-close").onclick = () => $("letters-ends").close();
+  $("letters-ends").addEventListener("mousedown", (e) => { if (e.target === $("letters-ends")) $("letters-ends").close(); });
   $("spark-forms").append(...Object.keys(FORMS).map((form) => Object.assign(button(A_FORM[form], () => writeSpark(form), "guide-button plain"), { value: form })), button("Or a blank page", () => write({ form: "prose" }), "guide-button plain"));
   $("begin-two").onclick = () => { $("letters-begin").classList.add("two"); $("begin-one").focus(); };
   $("pile-sort").onclick = $("tray-sort").onclick = () => attempt(() => sortLoose());

@@ -97,7 +97,8 @@ def lines_for(journal: Journal, db: CompanionDB, day: str, listener: Any = None,
             lines.insert(min(2, len(lines)), {"kind": "world", "date": "", "line": f"“{step['quote']}” {step['question']}" if step.get("quote") else step["question"], "label": f"Still open about {step['about']}", "owner": step["owner"]})
         spark = letters.next_spark()
         if spark:
-            lines.insert(min(1, len(lines)), {"kind": "letter", "date": "", "line": spark["line"], "label": "Something you could write"})
+            quote = spark.get("quote", "")
+            lines.insert(min(1, len(lines)), {"kind": "letter", "date": "", "line": f"“{quote}” {spark['line']}" if quote else spark["line"], "label": "A loose end of yours" if quote else "Something you could write"})
     if left:  # whatever they were in the middle of comes first
         lines.insert(0, {"kind": "page", "date": "", "line": left["line"], "label": left["label"], "piece": left["id"]})
     return lines

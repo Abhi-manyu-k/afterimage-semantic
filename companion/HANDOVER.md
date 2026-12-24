@@ -1,4 +1,4 @@
-# Afterimage Companion (v0.11.1) — UI & Engineering Handover
+# Afterimage Companion (v0.12.0) — UI & Engineering Handover
 
 A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
 
@@ -87,13 +87,15 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 ### The Mac window
 `mac/launch_mac.py` lets the page run behind the traffic lights and then adds `native-mac` to `<html>`, which pads Book's bar and turns on the drag areas (`.pywebview-drag-region`). If that fails, the ordinary title bar stays. The page reports unsaved words through `pywebview.api.unsaved()`, and closing waits up to two seconds for them.
 
+A Mac's Python is an app of its own, so Stage Manager showed its rocket even though the Dock had been given our picture. `build_mac_app.sh` puts a link to that Python inside the bundle and opens the app through it, which makes it Afterimage to the Mac. The link is only kept if the Mac itself confirms the name. WebKit's storage and the window's size are filed under the app's name, so they are copied across once. The launcher leaves a mark (`.opening`) that `_page_is_up()` takes away; a mark that is still there next time means that way never reached a page, and the app opens as plain Python until the next install. **Tested with stand-ins and against CPython's own path rules, not yet on a real Mac.**
+
 ---
 
 ## 3. Backend Module Map
 
 | File | Role |
 |---|---|
-| `companion/__init__.py` | Package version (`__version__ = "0.11.1"`). |
+| `companion/__init__.py` | Package version (`__version__ = "0.12.0"`). |
 | `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
@@ -107,6 +109,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/world.py` | One book's world: scraps, figures, links and answers (`world_*` tables in the book's database), names found in the text, and `next_step()`, which picks the one thing to ask now. The questions are in `QUESTIONS`, with those about the writer's own sentences in `OWN_LINE`. `threads()` finds the lines that put two names together, and `TOGETHER` holds what is asked about them. Pages from Pieces are read where they are and never copied (`pieces()`, `on_page()`, `settle()`). `Again` finds notes that became a page: they share enough runs of three words, however much was rewritten since. The page counts, and the note only for whoever is no longer on it; nothing is deleted, and without the page the note counts again. |
 | `companion/world_api.py` | Routes for World and import, and what the model is asked there. Names from the model are kept only when they are verbatim in the notes. |
 | `companion/letters.py` | The Pieces room: every piece, two people if there are any, what is loose and what is placed, what to write next (`next_spark`), and what the companion is shown (`as_text`). |
+| `companion/ends.py` | Loose ends: what the writer put off, turned away from, never said or stopped halfway, found by turns of phrase and never by a model. `of()` reads a text once and keeps the answer; `ASKS` holds the questions. `World.loose_ends()` collects them, `Letters.loose_ends()` leaves out what was followed (a piece with that `spark`) or left alone (`let_be`). World's guide, Pieces, the list behind “All … loose ends” and the blank morning page all use them. |
 | `companion/letters_api.py` | Routes for Pieces and the questions asked of the model there. Each question names the parts of the book it needs: small models mix things up when shown more. The id `all` is a conversation about every piece. |
 | `companion/ear.py` | How each person writes, by evidence for and against every word they use (the scoring from the root `memory.py`, in plain Python), and the closest passages to a piece. |
 | `companion/listener.py`, `listener_turn.npy` | The repository's own model as a listener: SmolLM2-135M, layer 24, mean of unit states, partial whitening (power −0.25, as `Memory.observe`), in numpy. Keeps vectors by fingerprint in `listener/heard.sqlite3`, never words. The turn was fitted once on 530 passages from public-domain texts (NLTK's Gutenberg selection: Carroll, Burgess, the King James Bible, Whitman, Shakespeare, Milton, Blake; and US inaugural addresses) and tested on five other authors. |
@@ -128,7 +131,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/io_formats.py` | Readable Markdown export (`reader` / `chronology`) and lossless JSON export/import preserving IDs, revisions, playlist duplicates/gaps/versions, uncertainty, privacy, dismissed pairs, and preference state. |
 | `companion/evaluation.py` | Generic acceptance evaluator reading external bundle + answer key outside DB, prompts, and indexes. |
 | `companion/mac/` | `launch_mac.py` (`pywebview` → chromeless Chromium app window → browser fallback, `--dry-run`), `build_mac_app.sh` (`.app` bundle builder), `install_mac.command` (one-click macOS installer), `get.sh` (the one-line install and update), `app_icon.svg` and `Afterimage.icns`, which is drawn from it: draw it again when the SVG changes. |
-| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (10: a model that is slow, refuses, dies or is interrupted, and the copy before an update), `test_world.py` (28: World, import, model starting and stopping, using stand-ins), `test_letters.py` (26: Pieces, names and dates, voices, what the model is shown and how it is asked), `test_listener.py` (13: the listener and looking things up, with stand-ins for both) and `test_launch.py` (15: the front door, keys pressed early, nothing kept going stale, words surviving a crash, and the sky's painter; the last needs Node and is skipped without it). |
+| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (10: a model that is slow, refuses, dies or is interrupted, and the copy before an update), `test_world.py` (28: World, import, model starting and stopping, using stand-ins), `test_letters.py` (26: Pieces, names and dates, voices, what the model is shown and how it is asked), `test_listener.py` (13: the listener and looking things up, with stand-ins for both) `test_ends.py` (12: loose ends) and `test_launch.py` (20: the front door, keys pressed early, nothing kept going stale, words surviving a crash, opening under its own name on a stand-in Mac, and the sky's painter; the last needs Node and is skipped without it). |
 
 ---
 
@@ -173,7 +176,7 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 python3 -m venv companion/.venv
 companion/.venv/bin/pip install -r companion/requirements.txt
 
-# Run all 130 tests
+# Run all 147 tests
 PYTHONPATH=. companion/.venv/bin/python -m unittest discover -s companion/tests -v
 
 # Optional: native macOS Cocoa window & offline embeddings

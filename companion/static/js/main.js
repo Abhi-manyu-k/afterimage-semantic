@@ -58,6 +58,7 @@ const commands = [
   { label: "Talk with your companion", keys: "⌘J", also: "ai ask question model", run: companion },
   { label: "Write a loose page", also: "new start piece letter", run: () => go("letters", "new") },
   { label: "Put your pieces in order", also: "arrange sort thread", run: () => go("letters", "order") },
+  { label: "Loose ends", also: "unfinished threads follow up put off unsaid questions ideas what next", run: () => go("letters", "ends") },
   { label: "Read your pieces through", also: "book reader preview", run: () => go("letters", "read") },
   { label: "Bring in notes", also: "import obsidian apple notes files paste excerpts", run: () => (room() === "world" ? openGather() : go("world", "gather")) },
   { label: "See your world as a graph", also: "map network connections obsidian", run: () => attempt(() => seeWorld("graph")) },

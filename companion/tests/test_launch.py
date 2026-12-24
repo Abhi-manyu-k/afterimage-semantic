@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import re
 import shutil
 import socket
@@ -314,9 +315,100 @@ class TestTheWindow(unittest.TestCase):
     def test_keys_pressed_before_the_page_are_typed_into_it_in_order(self) -> None:
         self.assertEqual(self.launch(), ["page in", "page has the keys", "quit still works", "mac page", "typed: abcde", "later keys go straight through"], self.said)
 
+    def test_the_launchers_mark_goes_once_there_is_a_page_and_stays_if_there_is_none(self) -> None:
+        mark = self.folder / ".opening"
+        mark.touch()
+        named = f"import os; os.environ['AFTERIMAGE_OPENING'] = {str(mark)!r}\n"
+        self.launch(named + "import webview; webview.settings['fail'] = True\nimport companion.door\ndef no(*_): raise OSError('no such door')\ncompanion.door.Door = no")
+        self.assertTrue(mark.exists())
+        self.launch(named)
+        self.assertFalse(mark.exists())
+
     def test_a_door_that_will_not_open_says_so_in_the_window(self) -> None:
         said = self.launch("import webview; webview.settings['fail'] = True\nimport companion.door\ndef no(*_): raise OSError('no such door')\ncompanion.door.Door = no")
         self.assertEqual(said[-1], "trouble: no such door", self.said)
+
+
+class TestItsOwnName(unittest.TestCase):
+    """Opening as Afterimage and not as Python, on a Mac made of small scripts."""
+
+    def setUp(self) -> None:
+        kept = tempfile.TemporaryDirectory()
+        self.addCleanup(kept.cleanup)
+        self.folder = Path(kept.name)
+        self.home, self.app = self.folder / "home", self.folder / "Afterimage.app"
+        mac = self.folder / "a runtime" / "companion" / "mac"
+        shutil.copytree(REPO / "companion" / "mac", mac, ignore=shutil.ignore_patterns("__pycache__"))
+        python_app = self.folder / "Versions" / "3.13" / "Resources" / "Python.app" / "Contents"
+        self.inner = python_app / "MacOS" / "Python"
+        self.script(mac.parent / ".venv" / "bin" / "python", f"""case "$2" in
+            *PYTHONFRAMEWORK*) echo "{self.inner}";; *launch_mac*) echo plain;; *) exec "{sys.executable}" "$@";; esac""")
+        self.script(self.inner, """case "$2" in
+            *NSBundle*) exit "${DISAGREES:-0}";; *) echo "named for $__PYVENV_LAUNCHER__"; [[ -e "$AFTERIMAGE_OPENING" ]] && echo marked;; esac""")
+        (python_app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "org.python.python"}))
+        self.storage = self.home / "Library" / "WebKit"
+        self.put("org.python.python", "an answer half typed")
+        self.mark = self.home / "Library" / "Application Support" / "Afterimage Companion" / ".opening"
+
+    @staticmethod
+    def script(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/usr/bin/env bash\n{text}\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def put(self, name: str, text: str) -> None:
+        (self.storage / name / "WebsiteData").mkdir(parents=True, exist_ok=True)
+        (self.storage / name / "WebsiteData" / "drafts").write_text(text, encoding="utf-8")
+
+    def drafts(self) -> str:
+        return (self.storage / "local.afterimage.companion" / "WebsiteData" / "drafts").read_text(encoding="utf-8")
+
+    def build(self, **more: str) -> None:
+        subprocess.run(["bash", str(self.folder / "a runtime" / "companion" / "mac" / "build_mac_app.sh"), "--output", str(self.app)],
+                       env={**os.environ, "HOME": str(self.home), **more}, check=True, capture_output=True, timeout=20)
+
+    def click(self) -> list[str]:
+        log = self.home / "Library" / "Logs" / "Afterimage Companion.log"
+        log.unlink(missing_ok=True)
+        subprocess.run([str(self.app / "Contents" / "MacOS" / "Afterimage")], env={**os.environ, "HOME": str(self.home)}, check=False, timeout=20)
+        return log.read_text(encoding="utf-8").splitlines()
+
+    def test_it_opens_under_its_own_name_and_brings_the_pages_storage_along_once(self) -> None:
+        self.build()
+        named = [f"named for {self.folder / 'a runtime' / 'companion' / '.venv' / 'bin' / 'python'}", "marked"]
+        self.assertEqual(self.drafts(), "an answer half typed")
+        self.assertEqual(self.click(), named)
+        self.mark.unlink()  # what the app does when its page is up
+        self.assertEqual(self.click(), named)
+        self.mark.unlink()
+        self.put("local.afterimage.companion", "a newer one")
+        self.build()  # an update leaves it alone
+        self.assertEqual(self.drafts(), "a newer one")
+        self.assertEqual(sorted(p.name for p in self.storage.iterdir()), ["local.afterimage.companion", "org.python.python"])
+
+    def test_when_that_never_reached_a_page_it_opens_the_plain_way_from_then_on(self) -> None:
+        self.build()
+        self.click()  # the mark is still there afterwards
+        self.assertEqual(self.click(), ["plain"])
+        self.assertEqual(self.click(), ["plain"])
+        self.put("org.python.python", "typed since")
+        self.build()  # a new version tries again, with what was typed in between, and throws nothing away
+        self.assertEqual(self.drafts(), "typed since")
+        self.assertEqual(len(list(self.storage.glob("afterimage.*.before"))), 1)
+        self.assertNotEqual(self.click(), ["plain"])
+
+    def test_a_mac_that_does_not_see_it_or_has_no_such_python_changes_nothing(self) -> None:
+        self.build(DISAGREES="1")
+        self.assertEqual(self.click(), ["plain"])
+        self.inner.unlink()
+        self.build()
+        self.assertEqual(self.click(), ["plain"])
+        self.assertEqual([p.name for p in self.storage.iterdir()], ["org.python.python"])
+
+    def test_a_python_that_was_taken_away_since_does_not_stop_it_opening(self) -> None:
+        self.build()
+        self.inner.unlink()
+        self.assertEqual(self.click(), ["plain"])
 
 
 # The page's side of the sky, with a painter that writes down what it is asked for and takes its time.

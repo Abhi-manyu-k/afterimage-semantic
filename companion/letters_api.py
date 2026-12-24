@@ -93,6 +93,11 @@ class Skip(BaseModel):
     skip: list[str] = Field(default_factory=list, max_length=600)
 
 
+class LetBe(BaseModel):
+    key: str = Field(pattern=r"^end:[\w-]{1,60}$")
+    on: bool = True
+
+
 class Place(BaseModel):
     before: str = ""
 
@@ -221,7 +226,17 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.post("/api/letters/spark")
     def spark(req: Skip) -> dict[str, Any]:
-        return {"spark": letters().next_spark(req.skip)}
+        room = letters()
+        return {"spark": room.next_spark(req.skip), "ends": len(room.loose_ends()) if room.ready() else 0}
+
+    @app.get("/api/letters/ends")
+    def loose_ends() -> dict[str, Any]:
+        return {"ends": letters().loose_ends()}
+
+    @app.post("/api/letters/ends")
+    def let_be(req: LetBe) -> dict[str, Any]:
+        letters().let_be(req.key, req.on)
+        return {"ok": True}
 
     @app.post("/api/letters")
     def add(req: Piece) -> dict[str, Any]:

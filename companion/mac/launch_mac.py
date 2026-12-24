@@ -92,6 +92,7 @@ class _House:
     def _rest(self) -> None:
         """The page comes first. The rest would only be in its way, so it waits until there is somewhere to type."""
         if self.door.awake.wait(4.0):
+            _page_is_up()
             self.on_awake()
         self.door.let_in()
         if self.door.app is not None:
@@ -133,8 +134,15 @@ def _find_chromium_app() -> str | None:
     return None
 
 
+def _page_is_up() -> None:
+    """Take away the launcher's mark: opening under Afterimage's own name works on this Mac (see mac/build_mac_app.sh)."""
+    mark = os.environ.pop("AFTERIMAGE_OPENING", "")
+    if mark:
+        Path(mark).unlink(missing_ok=True)
+
+
 def _wear_icon() -> None:
-    """While it runs, the Dock would otherwise show Python's picture instead of Afterimage's."""
+    """While it runs as plain Python, the Dock would otherwise show Python's picture instead of Afterimage's."""
     import AppKit  # type: ignore[import-not-found]
 
     picture = AppKit.NSImage.alloc().initWithContentsOfFile_(str(Path(__file__).with_name("Afterimage.icns")))
@@ -264,6 +272,7 @@ def _open_native_window(webview: Any, url: str, house: _House) -> None:
             print(f"Keeping the standard Dock picture: {exc}", file=sys.stderr)
 
     def loaded() -> None:
+        _page_is_up()
         if melted.is_set():
             window.run_js("document.documentElement.classList.add('native-mac')")
 

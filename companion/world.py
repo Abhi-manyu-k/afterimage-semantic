@@ -20,6 +20,7 @@ from functools import lru_cache
 from itertools import zip_longest
 from typing import Any
 
+from . import ends
 from .db import CompanionDB, utc_now
 from .multilingual import split_sentences_with_spans
 from .pages import called as page_name
@@ -494,6 +495,14 @@ class Reading:
         self.star = {star["star_id"]: star for star in self.stars}
         self._threads: list[dict[str, Any]] | None = None
         self._names: list[dict[str, Any]] | None = None
+        self._ends: list[dict[str, Any]] | None = None
+
+    @property
+    def ends(self) -> list[dict[str, Any]]:
+        with self._lock:
+            if self._ends is None:
+                self._ends = self._world.loose_ends(self)
+            return self._ends
 
     @property
     def threads(self) -> list[dict[str, Any]]:
@@ -603,7 +612,52 @@ class World:
         kind = _FORM.get(star.get("form", ""), "Page")
         who = f"{kind} from {star['from']}" if star["from"] and kind != "Page" else kind
         who += f" to {star['to']}" if star["to"] and star["from"] and kind != "Page" else ""
-        return " · ".join(x for x in (who, star["title"], star["place"]) if x)
+        return " · ".join(dict.fromkeys(x for x in (who, star["title"], star["place"]) if x))  # a page named after its place says it once
+
+    def loose_ends(self, now: Reading) -> list[dict[str, Any]]:
+        """What the writer left open, in their own words, the newest page first and at most three to a page. `turn` says which of
+        its page's it is, so that whoever offers them one at a time can go round the pages."""
+        out: list[dict[str, Any]] = []
+        had: set[str] = set()
+        stars = [s for s in now.stars if s["body"] and not s["question_key"] and s["star_id"] not in now.again.pages and s.get("form") != "playlist"]
+
+        def where(star: dict[str, Any], line: str) -> str:
+            label, opens = self.label(star), page_name(star, 40)
+            return f"{label} · {opens}" if opens and not star["title"] and star["source"] == "piece" and not star["from"] and not line.startswith(opens.rstrip("….")) else label
+
+        def add(star: dict[str, Any], kind: str, line: str, turn: int, key: str = "", name: str = "") -> None:
+            mark = fingerprint(line)
+            question, why = ends.ask(kind, int(mark[10:14], 16), name)
+            page = star["source"] == "piece"
+            out.append({"key": f"end:{key or mark[:10]}", "kind": kind, "quote": line, "question": question, "why": why, "where": where(star, line), "turn": turn,
+                        "piece": star["star_id"] if page else "", "star": "" if page else star["star_id"], "form": star.get("form", ""), "from": star.get("from", "")})
+
+        newest = sorted(range(len(stars)), key=lambda i: (stars[i]["updated_at"], i), reverse=True)
+        for star in (stars[i] for i in newest):
+            open_ = sorted((e for e in ends.of(star["body"], star.get("form") in ("letter", "email")) if e[1] not in had), key=lambda e: ends.STRENGTH[e[0]])
+            for turn, (kind, line) in enumerate(open_[:3]):
+                had.add(line)
+                add(star, kind, line, turn)
+        # Somebody met once, a few pages ago, and never again.
+        pages = sorted((s for s in stars if s["source"] == "piece"), key=lambda s: s["created_at"], reverse=True)
+        since = {s["star_id"]: i for i, s in enumerate(pages)}
+        write = {name for s in pages for name in (s["from"], s["to"])}
+        met: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for star in stars:
+            for figure_id in now.links[star["star_id"]]:
+                met[figure_id].append(star)
+        for f in now.figures:
+            on = met[f["figure_id"]]
+            if f["kind"] != "person" or f["name"] in write or len(on) != 1 or since.get(on[0]["star_id"], 0) < 3:
+                continue
+            page = heard(on[0]["body"])
+            says = [n for called in (f["name"], *f["aliases"]) if called for n in page.says(called, "person")]
+            line = shorten(page.lines[min(says)][0]) if says else ""
+            if line and line not in had:  # one question to a line
+                had.add(line)
+                name = spoken(f["name"], "person")
+                add(on[0], "once", line, 1, f"once-{f['figure_id']}", name[:1].upper() + name[1:])
+        return out
 
     def threads(self, stars: list[dict[str, Any]] | None = None, figures: list[dict[str, Any]] | None = None, links: dict[str, list[str]] | None = None, again: Again | None = None) -> list[dict[str, Any]]:
         """Who and what the writer has put together, each with the lines that do it. Most often first, then most recent."""
@@ -861,10 +915,12 @@ class World:
                 for _, line, key, number in sorted({x for n in called for x in page.own(*n)}):
                     if key not in done[owner] and f"{owner}:{key}" not in waved:
                         fits = OWN_LINE[kind] if kind != "person" or _USUAL.search(line) else OWN_LINE[kind][:4]
-                        text, why = fits[number % len(fits)]
-                        found.append((key, line, text, why))
+                        left = ends.sign(line)  # a line that leaves something open asks its own question, and comes first
+                        text, why = ends.ask(left, number) if left else fits[number % len(fits)]
+                        found.append((not left, (key, line, text, why)))
                 if len(found) >= 8:
                     break
+            found = [asked for _, asked in sorted(found, key=lambda f: f[0])]
             # In turn: what is between two of them, then one line by itself.
             return [x for both in zip_longest(pairs[:8], found) for x in both if x]
 

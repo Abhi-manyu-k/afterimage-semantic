@@ -15,6 +15,7 @@ from datetime import date as Date
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Iterator
 
+from . import ends
 from .journal import Journal, parse_day
 from .quoting import true_quotes
 from .multilingual import split_sentences_with_spans
@@ -126,6 +127,9 @@ def _anniversary(now: Date, months: int) -> Date | None:
         return None
 
 
+LEFT_OPEN = {"later": "You put this off", "aside": "You changed the subject", "unsaid": "You left this unsaid", "almost": "You wondered about this", "unknown": "You didn't know"}
+
+
 def afterimages(journal: Journal, day: str) -> list[dict[str, str]]:
     """Lines of the writer's own from earlier pages, most fitting first."""
     now = parse_day(day)
@@ -158,6 +162,14 @@ def afterimages(journal: Journal, day: str) -> list[dict[str, str]]:
         questions = [s for s in sentences(earlier[date]["body"]) if s.endswith(("?", "؟"))]
         if questions:
             add("question", date, questions[-1], f"You asked {when_label(parse_day(date), now)}")
+            break
+
+    # Something they put off or turned away from in the last three weeks.
+    for date in sorted((d for d in earlier if d >= since), reverse=True):
+        left = sorted((e for e in ends.of(earlier[date]["body"]) if e[0] in LEFT_OPEN), key=lambda e: ends.STRENGTH[e[0]])
+        if left:
+            kind, line = left[0]
+            add("open", date, line, f"{LEFT_OPEN[kind]} {when_label(parse_day(date), now)}")
             break
 
     kept = [d for d in earlier.values() if d["kept_line"]]
