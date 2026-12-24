@@ -109,6 +109,14 @@ def _melt_title_bar(native: object) -> None:
     native.setFrameAutosaveName_("Afterimage")
 
 
+def _open_in_the_dark(native: object) -> None:
+    """A web view is white until its first page arrives. Let the window's own night show through instead."""
+    page = native.contentView()
+    if page.respondsToSelector_("setUnderPageBackgroundColor:"):
+        page.setUnderPageBackgroundColor_(native.backgroundColor())
+        page.setValue_forKey_(False, "drawsBackground")
+
+
 class _Bridge:
     """The only thing the page may tell the window: whether words are still on their way to disk."""
 
@@ -140,6 +148,10 @@ def _open_native_window(webview: Any, url: str) -> None:
             melted.set()
         except Exception as exc:  # The ordinary title bar works too.
             print(f"Keeping the standard title bar: {exc}", file=sys.stderr)
+        try:
+            _open_in_the_dark(window.native)
+        except Exception as exc:
+            print(f"The window may open white for a moment: {exc}", file=sys.stderr)
         try:
             _wear_icon()
         except Exception as exc:
@@ -198,9 +210,6 @@ def main() -> None:
         if args.dry_run:
             print(json.dumps({"ok": True, "url": url, "version": health.get("version"), "active_project": health.get("active_project"), "data_dir": str(resolved_data)}))
             return
-
-        # The model wakes with the window. Its helper notices however this process ends, and lets it rest.
-        app.state.ctx.wake_model()
 
         # 1. Preferred: native macOS Cocoa WebKit window via pywebview.
         try:

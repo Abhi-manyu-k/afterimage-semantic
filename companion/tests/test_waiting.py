@@ -202,9 +202,9 @@ class WaitingTest(unittest.TestCase):
 
     # The app ------------------------------------------------------------------
 
-    def test_a_small_mac_opens_without_loading_the_model(self) -> None:
+    def test_nothing_wakes_until_the_companion_is_opened(self) -> None:
         fake = self.ollama()
-        for gigabytes, loads, reads in ((8.0, 0, 4096), (24.0, 1, 8192)):
+        for gigabytes, reads in ((8.0, 4096), (24.0, 8192)):
             fake.loaded, fake.loads = False, 0
             with mock.patch.object(keeper, "memory_gb", return_value=gigabytes):
                 c, ctx = self.client(fake)
@@ -212,9 +212,9 @@ class WaitingTest(unittest.TestCase):
             ctx.keeper.rest()
             self.assertTrue(until(lambda: not fake.loaded))
             fake.loads = 0
-            self.assertTrue(ctx.wake_model())  # what opening the app does
-            self.assertTrue(until(lambda: not ctx.keeper.busy()))
-            self.assertEqual((fake.loads, ctx.llm.reads), (loads, reads))
+            for url in ("/", "/api/today/2031-04-02", "/api/letters", "/api/world", "/api/manuscript", "/api/settings", "/api/companion"):
+                self.assertEqual(c.get(url).status_code, 200)  # what opening the app and walking through it does
+            self.assertEqual((fake.loads, ctx.keeper.now["state"], ctx.llm.reads), (0, "idle", reads))
             c.post("/api/companion/wake")  # what opening the companion does
             self.assertTrue(until(lambda: ctx.keeper.now["state"] == "ready"))
             self.assertEqual(fake.loads, 1)

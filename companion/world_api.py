@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import gather, muse
+from . import gather, keeper, muse
 from .asking import told
 from .letters import Letters
 from .llm import LocalLLMClient
@@ -256,8 +256,8 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
             if llm is None or not llm.probe_status(timeout=1.5)["available"]:
                 yield json.dumps({"error": "not_connected"}) + "\n"
                 return
-            if ctx.small and ctx.keeper.now["state"] != "ready":
-                # Nobody asked for this, so it isn't worth filling a small computer's memory for. Capital letters find most names.
+            if keeper.app_for(ctx.llm.endpoint) and not ctx.keeper.awake(ctx.llm.endpoint, ctx.llm.preferred_model):
+                # Nobody asked for this, so it isn't worth waking a model for. Capital letters find most names.
                 yield json.dumps({"done": True}) + "\n"
                 return
             batches: list[list[str]] = [[]]

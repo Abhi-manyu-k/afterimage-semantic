@@ -21,7 +21,7 @@ from companion.db import CompanionDB
 from companion.io_formats import export_lossless_json, import_lossless_json
 from companion.llm import READS, LocalLLMClient
 from companion.tests.test_daily import Client, FakeModel
-from companion.world import KINDS, QUESTIONS, STORY, World, find_names, find_places
+from companion.world import KINDS, QUESTIONS, STORY, World, find_names, find_places, mentions, spoken
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -175,6 +175,21 @@ class WorldTest(Base):
         self.assertIn(made, [s["id"] for s in w.dossier(clock)["stars"]])
         self.assertNotIn(step["key"], [w.next_step(focus=oona)["key"]])
         self.assertIn("Oona and tide clock, in their own words: “She was the last to wind it.”", w.as_text(STORY))
+
+    def test_a_thing_is_found_however_the_page_puts_it(self) -> None:
+        for name, kind, text, there in (
+            ("The tide clock", "thing", "I keep walking past your tide clock.", True), ("The plums", "thing", "He sold the plums.", True),
+            ("Plums", "thing", "A jar of plums.", True), ("The door", "thing", "Another door.", False),
+            ("The Harbour Master", "person", "Ask the Harbour Master.", True), ("Will", "person", "She will go.", False),
+            ("Will", "person", "She and Will go.", True),
+        ):
+            self.assertEqual(bool(mentions(name, kind).search(text)), there, (name, text))
+        self.assertEqual([spoken("The tide clock", "thing"), spoken("The Hague", "place"), spoken("Idris", "person"), spoken("harbour master", "person")],
+                         ["the tide clock", "The Hague", "Idris", "the harbour master"])
+        w = self.world("Oona winds the tide clock, though nobody asked her to.")
+        a, b = w.add_figure("person", "Oona"), w.add_figure("thing", "The tide clock")
+        self.assertEqual([{t["a"], t["b"]} for t in w.state()["threads"]], [{a, b}])
+        self.assertEqual(w.state()["stars"][0]["called"], "Oona winds the tide clock, though nobody asked her to.")
 
     def test_people_who_have_not_met_on_a_page_are_pointed_out(self) -> None:
         w = self.world("Oona counted the bells.", "Oona slept.", "Pell shut the door.")
@@ -404,8 +419,10 @@ class KeeperTest(Base):
         self.assertEqual(self.log.read_text().split("\n")[:4], ["up", f"load tiny --context-length {READS} --yes", "unload tiny", "stopped"])
 
     def test_an_lm_studio_that_cannot_load_by_name_is_simply_asked_something(self) -> None:
-        self.wake(self.lmstudio(loads=False))
+        k = self.wake(self.lmstudio(loads=False))
         self.assertEqual(self.log.read_text().split("\n")[2], "loaded tiny")
+        k.close()  # while the stand-in still exists to be told to stop
+        self.until(lambda: not self.up(), "still running after close")
 
     def test_lm_studio_is_quit_only_if_afterimage_opened_it(self) -> None:
         for open_before in (False, True):

@@ -2,11 +2,11 @@
 
 A private place to write every morning, with a companion that runs on your own Mac.
 
-- **Today** opens on a dark sky with a line of your own waiting: what you wrote a year ago, where you stopped yesterday, a question you left open. As you write, the sun comes up. Finish the page and keep one line from it.
-- **World** is who and what is in your book. Names are on the left. In the middle is what puts them together, always as a line of your own: a sentence that has them both, an answer about one that names the other, a letter from one that mentions the other. Click a line to see it where you wrote it. Nothing is joined without a line to show for it. Pages you write in Pieces count by themselves, and a new name in one is pointed out once, for you to say what it is. One question at a time, often about a line of your own, helps you find out who they are, where they live and what the story is. People who are both in the book and never yet on a page together are listed too, in case that is a scene. What you answer comes back under the page whenever you write about them, and your companion is told it too.
+- **Today** opens on a dark sky with a line of your own waiting: the page you left in the middle, what you wrote a year ago, a question you left open. As you write, the sun comes up. Finish the page and keep one line from it.
+- **World** is who and what is in your book. Names are on the left. In the middle is what puts them together, always as a line of your own: a sentence that has them both, an answer about one that names the other, a letter from one that mentions the other. Click a line to see it where you wrote it. Nothing is joined without a line to show for it. Pages you write in Pieces count by themselves, and a new name in one is pointed out once, for you to say what it is. One question at a time, often about a line of your own, helps you find out who they are, where they live and what the story is. People who are both in the book and never yet on a page together are listed too, in case that is a scene. **Graph** draws the same connections as a picture: hover over a name to see who it touches, click a line between two names to read the sentences behind it, drag a name to put it where you want it. It holds still, and it looks the same the next time you open it. Your pages can be shown in it too. What you answer comes back under the page whenever you write about them, and your companion is told it too.
 - **Pieces** is for a book that doesn't arrive in order. Write a scene, a list, a letter, one good line. A piece is a plain page unless you say otherwise; it can also be a letter, postcard, email, note or playlist, and can change its mind without losing a word. Pieces stay loose until you want to arrange them, by dragging or by answering “which one does the reader open first?”, and then you can read them through from night to sunrise. If two people write to each other in it, name them and each gets a hand of their own. If you are leaving something open on purpose, each piece can lean one way or the other, and the thread shows the balance.
 - **Mornings** is your year as strips of sky, one for each morning you wrote. A short page is a dark sky, never a failure, and nothing counts streaks.
-- **Book** is the manuscript studio: chapters, letters, notes, playlists, versions, and readings of the whole.
+- **Book** is the manuscript studio: chapters, letters, notes, playlists, versions, and readings of the whole. A letter is headed by who it is from and to, an email by its subject, and nothing needs a title: a page without one goes by its first sentence. Dates are understood as you write them (03.11.2026, 3 November 2026, November 2026) and put the pages in order of time; day comes before month.
 - **The companion** (`⌘J`) asks you things and quotes your own words back. It is told not to write for you, and the model is always one on this computer.
 
 Your pages never leave the Mac. No accounts, no analytics, no web fonts, no hosted models. The app reaches the internet for two things, each only when you ask: downloading a model, and looking a few words up on Wikipedia (below).
@@ -52,9 +52,9 @@ python3 -m companion --port 8765
 
 No model yet? With Ollama installed, **Get this companion** in the same place downloads one that fits the Mac’s memory and connects it.
 
-From then on the model starts and stops with Afterimage. If LM Studio or Ollama isn't running, it is started when it is needed; when the app closes, quits or crashes, that is undone. Anything that was already running is left as it was. Turn this off in Settings. For llama.cpp, MLX and other servers, start them yourself.
+Nothing starts when Afterimage opens. The model wakes when you open the companion with `⌘J`, or press something in teal that asks it, and not before. If LM Studio or Ollama isn't running, it is started then; when the app closes, quits or crashes, that is undone. Anything that was already running is left as it was. Turn this off in Settings. For llama.cpp, MLX and other servers, start them yourself.
 
-With more than 8 GB of memory the model loads when the app opens. With 8 GB or less it loads the first time you open the companion, which can take a minute or more, and gives its memory back ten minutes after you stop. Everything else works while it loads. You can ask straight away: the question waits and says how long it has been.
+Loading can take a minute or more the first time. With 8 GB of memory or less, it gives the memory back ten minutes after you stop. Everything else works while it loads. You can ask straight away: the question waits and says how long it has been.
 
 If it can't come, it says why. When the Mac is short of memory, close a browser or another big app and press **Try again**, or choose **Use a lighter one** for a model about half the size, which is quicker but reads less closely. **Copy the details** puts what happened on the clipboard for whoever is helping you: the memory in this Mac, what was tried and the model app's last messages. Nothing you wrote is in it.
 
@@ -110,7 +110,7 @@ AFTERIMAGE_EMBEDDING_MODEL="sentence-transformers/paraphrase-multilingual-MiniLM
 |---|---|
 | `⌘1` … `⌘5` | Today, World, Pieces, Book, Mornings |
 | `⌘J` | Companion |
-| `Esc` | In World: back to everyone, then hide the question |
+| `Esc` | In World: close what is open, then hide the question |
 | `⌘K` | Find any page, piece or command |
 | `⌘↩` | Finish the page, keep an answer in World, or fold a piece away |
 | `⌘,` | Settings |

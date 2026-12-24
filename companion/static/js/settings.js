@@ -25,7 +25,8 @@ function showModel(model) {
     : model.ready
       ? `Reading with ${model.model}, on this Mac.${model.small ? " It loads when you open it, and gives the memory back ten minutes after you stop." : ""}`
       : ["starting", "loading"].includes(model.waking?.state) ? `Waking ${model.waking.name}…`
-        : model.reachable ? "Your model app is open, but no model is loaded in it." : "Your model isn't running. Open LM Studio or Ollama to wake it.";
+        : settings.llm_with_app !== false ? `Resting. ${model.model || "Your model"} wakes when you open your companion, and not before.`
+          : model.reachable ? "Your model app is open, but no model is loaded in it." : "Your model isn't running. Open LM Studio or Ollama to wake it.";
 }
 
 const connect = (values) => attempt(async () => {

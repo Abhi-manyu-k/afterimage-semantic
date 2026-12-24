@@ -1,4 +1,5 @@
-"""Wake the local model with Afterimage and let it rest when Afterimage closes.
+"""Wake the local model when the writer turns to their companion, and let it rest when Afterimage closes. Opening
+Afterimage to write wakes nothing.
 
 A small helper process does the work and holds one end of a pipe. However the app ends (closed, quit, or crashed),
 the pipe closes and the helper undoes what it did. It stops only what it started: a model app that was already
@@ -175,7 +176,7 @@ class _Helper:
         except (OSError, subprocess.TimeoutExpired):
             return False
 
-    def wake(self, app: dict[str, str], endpoint: str, model: str, load: bool = True, reads: int = 0, keep: str = "2h") -> None:
+    def wake(self, app: dict[str, str], endpoint: str, model: str, reads: int = 0, keep: str = "2h") -> None:
         with self.lock:
             name = app["name"]
             if not _answers(endpoint):
@@ -183,13 +184,13 @@ class _Helper:
                 if not self.start(app, endpoint):
                     self.say("failed", name=name, why="no_server", detail=f"{name} didn't start.")
                     return
-            if model and load and not self.leaving:
+            if model and not self.leaving:
                 self.say("loading", name=name, model=model)
                 trouble = self.warm(app, endpoint, model, reads, keep)
                 if trouble:
                     self.say("failed", name=name, model=model, **trouble)
                     return
-            self.say("ready" if load else "resting", name=name, model=model)
+            self.say("ready", name=name, model=model)
 
     def start(self, app: dict[str, str], endpoint: str) -> bool:
         port = str(urlsplit(endpoint).port)
@@ -287,7 +288,7 @@ class _Helper:
                 order = waiting.get()
                 self.order = order.get("order", 0)
                 if order["do"] == "wake":
-                    self.wake(order["app"], order["endpoint"], order["model"], order.get("load", True), order.get("reads", 0), order.get("keep", "2h"))
+                    self.wake(order["app"], order["endpoint"], order["model"], order.get("reads", 0), order.get("keep", "2h"))
                 elif order["do"] == "rest":
                     with self.lock:
                         self.rest()
@@ -316,7 +317,7 @@ class ModelKeeper:
         self.reads, self.keep = 0, "2h"
         self.story: deque[str] = deque(maxlen=40)  # what happened and when, for when something has to be found out
         self.order = 0
-        self.wanted: tuple[str, str, bool] | None = None
+        self.wanted: tuple[str, str] | None = None
         self.lock = threading.RLock()
 
     def _became(self, now: dict[str, Any]) -> None:
@@ -363,21 +364,20 @@ class ModelKeeper:
         if helper is self.helper and self.busy():
             self._became({**self.now, "state": "failed", "why": "failed", "detail": "The part of Afterimage that wakes the model stopped."})
 
-    def wake(self, endpoint: str, model: str = "", load: bool = True) -> bool:
-        """Start the app behind this address if it is one we know, and bring the model in unless `load` is off. Returns at
-        once; watch `now`. Asking again while it is on its way changes nothing."""
+    def wake(self, endpoint: str, model: str = "") -> bool:
+        """Start the app behind this address if it is one we know, and bring the model in. Returns at once;
+        watch `now`. Asking again while it is on its way changes nothing."""
         app = app_for(endpoint)
         if app is None:
             return False
         with self.lock:
-            wanted = (endpoint, model, load)
-            if self.busy() and self.wanted and self.wanted[:2] == wanted[:2] and (self.wanted[2] or not load):
+            if self.busy() and self.wanted == (endpoint, model):
                 return True
-            self.wanted = wanted
+            self.wanted = (endpoint, model)
             self.order += 1
             self._became({"state": "starting", "name": app["name"], "model": model})
             try:
-                self._tell(do="wake", order=self.order, app=app, endpoint=validate_loopback_url(endpoint), model=model, load=load, reads=self.reads, keep=self.keep)
+                self._tell(do="wake", order=self.order, app=app, endpoint=validate_loopback_url(endpoint), model=model, reads=self.reads, keep=self.keep)
             except OSError as exc:
                 self._became({"state": "failed", "name": app["name"], "why": "failed", "detail": f"Afterimage couldn't start its helper ({exc.__class__.__name__})."})
         return True

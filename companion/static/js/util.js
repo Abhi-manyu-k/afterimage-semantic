@@ -40,6 +40,21 @@ export function showToast(message, action) {
   toastTimer = setTimeout(() => el.classList.add("hidden"), action ? 7000 : 3200);
 }
 
+/** Where the cursor was left on each page, so that a page opens there again. Kept on this Mac, for the last few hundred pages. */
+const PLACES = "afterimage.places";
+let places = null;
+let placing = 0;
+const placesKept = () => { if (!places) try { places = new Map(JSON.parse(localStorage.getItem(PLACES) || "[]")); } catch { places = new Map(); } return places; };
+function writePlaces() { clearTimeout(placing); placing = 0; try { localStorage.setItem(PLACES, JSON.stringify([...placesKept()].slice(-300))); } catch { /* storage full or off */ } }
+export function keepPlace(id, at) {
+  placesKept().delete(id);
+  places.set(id, at);
+  if (!placing) placing = setTimeout(writePlaces, 800);
+}
+/** null when this page hasn't been written on here. */
+export const lastPlace = (id, length) => (placesKept().has(id) ? Math.min(length, places.get(id)) : null);
+addEventListener("pagehide", () => placing && writePlaces());
+
 /** Tell the Mac window which rooms still hold words that are not on disk, so quitting can wait for them. */
 const waiting = new Set();
 export function unsaved(name, value) {

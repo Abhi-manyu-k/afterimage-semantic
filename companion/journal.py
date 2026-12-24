@@ -65,7 +65,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "llm_enabled": False,
     "llm_endpoint": DEFAULT_LLM_ENDPOINT,
     "llm_model": "",
-    "llm_with_app": True,  # wake the model with the app, and let it rest after
+    "llm_with_app": True,  # wake the model when it is asked for, and let it rest with the app
     "lookups": "ask",  # ask | off: whether words may go to Wikipedia, each time with a click
 }
 

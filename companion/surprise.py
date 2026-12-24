@@ -13,6 +13,7 @@ from .embeddings import EmbeddingManager
 from .learning import score_candidate_with_preferences
 from .llm import LocalLLMClient
 from .multilingual import split_sentences_with_spans
+from .pages import name_of
 from .recompute import RecomputeEngine
 
 _ABSTENTION_THRESHOLD_STRUCTURAL = 0.42
@@ -80,7 +81,7 @@ def _make_text_citation(piece: dict[str, Any], excerpt: str, start: int, end: in
         "piece_id": piece["piece_id"],
         "revision_id": piece["current_revision_id"],
         "chapter_title": piece.get("chapter_title") or "",
-        "piece_title": piece.get("title") or "(Untitled)",
+        "piece_title": name_of(piece),
         "form": piece["form"],
         "excerpt": excerpt,
         "char_start": start,
@@ -101,7 +102,7 @@ def _make_track_citation(piece: dict[str, Any], tr: dict[str, Any]) -> dict[str,
         "piece_id": piece["piece_id"],
         "revision_id": piece["current_revision_id"],
         "chapter_title": piece.get("chapter_title") or "",
-        "piece_title": piece.get("title") or "(Untitled)",
+        "piece_title": name_of(piece),
         "form": "playlist",
         "excerpt": excerpt,
         "char_start": None,
@@ -903,7 +904,7 @@ def find_surprise(
             "pattern_label": _PATTERN_LABELS["similarity_baseline"],
             "citations": [src_cite, tgt_cite],
             "interpretation": (
-                f"'{source.get('title') or 'Untitled'}' and '{best_tgt.get('title') or 'Untitled'}' share "
+                f"'{name_of(source)}' and '{name_of(best_tgt)}' share "
                 f"surface/lexical similarity ({best_sim:.3f} via {best_prov})." + priv_note
             ),
             "proposal": "Compare both passages side by side to check whether the shared vocabulary carries weight or should be thinned.",
@@ -1023,7 +1024,7 @@ def find_surprise(
         if alt["pattern_type"] != "none" and alt["total_score"] >= _ABSTENTION_THRESHOLD_STRUCTURAL - 0.08:
             contrasting = {
                 "target_piece_id": alt["target"]["piece_id"],
-                "target_title": alt["target"].get("title") or "(Untitled)",
+                "target_title": name_of(alt["target"]),
                 "pattern_type": alt["pattern_type"],
                 "note": "Contrasting possibility surfaced without changing your stored preferences.",
             }

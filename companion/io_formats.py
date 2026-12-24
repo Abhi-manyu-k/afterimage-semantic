@@ -60,7 +60,7 @@ def export_readable_markdown(db: CompanionDB, order: str = "reader", include_pri
         for entry in chron["timeline"]:
             if entry["type"] == "gap":
                 out.append(f"---")
-                out.append(f"*[{entry['note']} Span: {entry['span']}]*")
+                out.append(f"*[{entry['note']}]*")
                 out.append("---")
                 out.append("")
                 continue

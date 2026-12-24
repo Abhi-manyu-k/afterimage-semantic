@@ -5,7 +5,7 @@ import { initPalette, openPalette } from "./palette.js";
 import { applyType, initSettings, openSettings } from "./settings.js";
 import { LiveSky, setPlace } from "./sky.js";
 import { refreshModel } from "./talk.js";
-import { closeSide, hideGuide, initWorld, leaveWorld, saveKnown, showWorld, talkInWorld } from "./world.js";
+import { escapeWorld, initWorld, leaveWorld, saveKnown, seeWorld, showWorld, talkInWorld } from "./world.js";
 import { openGather } from "./gather.js";
 import { closePage, currentDate, focusPage, initToday, openDay, save, setMargin, showVersions, toggleMargin, useSettings } from "./today.js";
 import { $, api, attempt, command, keyName, saveFile, showToast, todayDate } from "./util.js";
@@ -36,6 +36,7 @@ async function goTo(name, id) {
   document.body.classList.remove("writing", "closing");
   document.querySelectorAll("#rooms a").forEach((a) => (a.dataset.room === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   history.replaceState(null, "", `#${name}`);
+  if (["letters", "book"].includes(name)) localStorage.setItem("afterimage.desk", name); // where "Carry on" goes back to
   sky.show(["today", "world", "letters"].includes(name));
   sky.lookUp(name === "world");
   roomLight();
@@ -59,6 +60,8 @@ const commands = [
   { label: "Put your pieces in order", also: "arrange sort thread", run: () => go("letters", "order") },
   { label: "Read your pieces through", also: "book reader preview", run: () => go("letters", "read") },
   { label: "Bring in notes", also: "import obsidian apple notes files paste excerpts", run: () => (room() === "world" ? openGather() : go("world", "gather")) },
+  { label: "See your world as a graph", also: "map network connections obsidian", run: () => attempt(() => seeWorld("graph")) },
+  { label: "See your world as lines", also: "threads together connections list", run: () => attempt(() => seeWorld("lines")) },
   { label: "Your story so far", also: "plot theme what is it about", run: () => go("world", "story") },
   { label: "Finish the page", keys: "⌘↩", also: "close done", when: () => room() === "today" && $("page-text").value.trim(), run: closePage },
   { label: "Earlier versions of this page", also: "restore history undo recover", when: () => room() === "today", run: showVersions },
@@ -82,7 +85,7 @@ document.addEventListener("keydown", (e) => {
   if (typing) return;
   if (room() === "book" && bookKey(e)) { e.preventDefault(); return; }
   if (room() === "letters" && lettersKey(e)) { e.preventDefault(); return; }
-  if (e.key === "Escape" && room() === "world" && !closeSide()) hideGuide();
+  if (e.key === "Escape" && room() === "world") escapeWorld();
   if (e.key === "Escape" && room() === "today") {
     if (!$("revisions-drawer").classList.contains("hidden")) $("revisions-drawer").classList.add("hidden");
     else if (document.body.classList.contains("closing")) $("postcard-return").click();
@@ -119,6 +122,7 @@ await attempt(async () => {
   useSettings(settings);
   await goTo(["world", "letters", "mornings", "book"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today");
 });
+await Promise.race([document.fonts?.ready, new Promise((ok) => setTimeout(ok, 500))]); // so that no word changes shape once it's there
 document.body.classList.add("ready");
 attempt(refreshModel);
 document.querySelector('[data-setting="light"]').addEventListener("click", (e) => {

@@ -1,4 +1,4 @@
-# Afterimage Companion (v0.9.1) — UI & Engineering Handover
+# Afterimage Companion (v0.10.0) — UI & Engineering Handover
 
 A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
 
@@ -43,6 +43,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `static/js/city.js` | Draws the old city on the horizon once, as three rows of roofs plus lamps, and hands it to `sky.js` as a texture. The hills are the other choice in Settings. |
 | `static/js/letters.js`, `sheets.js` | The Pieces room, and how each form (page, letter, postcard, email, note, playlist) looks. |
 | `static/js/world.js` | World: the names (left), the lines that put them together (middle), the guide with one question at a time, and the side panel. |
+| `static/js/graph.js` | World as a graph, in plain SVG. `settle()` places the names the same way every time from the same start, then stops: nothing is drawn unless something is moved. Where each name ended up, or was dragged to, is kept in `localStorage` for each book. Names settle before pages, so showing the pages moves nobody. |
 | `static/js/gather.js` | Bringing notes in. |
 | `static/js/paper.js` | A plain textarea plus a hidden twin that measures where characters sit. |
 | `static/js/talk.js` | The conversation with the local model, shared by every room, the box for looking things up, and the state of the model as it wakes. `TROUBLE` holds what is said for each way it can fail; `askFor` shows any single answer (an opening, a what-if) with the same waiting, Stop and Try again. |
@@ -58,7 +59,9 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 - **No form is the right one.** A piece starts as a plain page. Prompts mostly name no form, never come from the same sort twice running, and step back from whatever the last few pieces were (`next_spark`).
 - **Loose pieces are ordinary pieces.** They live in the open book with a few extra details in `letter_notes`, so everything in Book works on them. Loose ones sit in a last chapter that is left out of the reading order.
 - **The city says nothing.** It has no labels, nothing to click and nothing that moves except lamps. It is there to look at and forget.
-- **World asks, and shows its evidence.** One question is on screen, always with a way to pass. Two names are joined only by a line of the writer's own, and the line is what is shown (`World.threads`). Up to 0.9.0 this was a sky of stars and constellations; it was pretty and said nothing.
+- **World asks, and shows its evidence.** One question is on screen, always with a way to pass. Two names are joined only by a line of the writer's own, and the line is what is shown (`World.threads`). Up to 0.9.0 this was a sky of stars and constellations; it was pretty and said nothing. The graph in 0.10.0 is the same threads in another shape: every line in it opens the sentences behind it.
+- **A page is called what it says.** Nothing asks for a title. `pages.called()` gives a page its title, its subject or its first sentence, and every list uses it. A letter is headed by its two people.
+- **The app opens as a page, not as a model.** Nothing of the companion starts before `⌘J` or a button that asks it something.
 
 ### Rules worth keeping
 - Never wait on the network before keeping words: `today.js` puts a draft in `localStorage` on every keystroke, then saves after 500 ms.
@@ -67,6 +70,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 - In World, every name and every line is a real button, so it works without a mouse.
 - Dialogs used by more than one room live outside `<main>`.
 - The sky and the stars rest a few seconds after the last movement and stay still while the companion is loading or answering (`body.asking`). Nothing on the page animates forever, and nothing uses `backdrop-filter`: both made the whole window redraw, and on a small Mac the model needs the same graphics chip.
+- The rooms are shown once, all together, when the first one is ready and its fonts are in. Showing parts as they arrive is what made the start jarring.
 - `⌘J` only slides the panel. It must not rebuild the page beneath it.
 - The watch on the model's state never ends on a failed check. In 0.8 one lost reply left “waking up” there for good.
 - Keep `"Afterimage Companion"` in `<meta name="description">`, and load nothing from another host. Tests check both.
@@ -80,12 +84,13 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 
 | File | Role |
 |---|---|
-| `companion/__init__.py` | Package version (`__version__ = "0.9.1"`). |
+| `companion/__init__.py` | Package version (`__version__ = "0.10.0"`). |
 | `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
 | `companion/journal.py` | Morning pages, earlier wording, conversations, app settings and daily backups in `journal.sqlite3`, apart from every book. |
 | `companion/safety.py` | Copies every database to `backups/before-<version>/`, reads each copy back, and only then lets a new version open them. |
+| `companion/pages.py` | What a page is called when it has no title, and how a date written in words or numbers is read (`read_when`: day before month, and nothing guessed when there is no year). |
 | `companion/muse.py` | Afterimages, openings, echoes, the line to keep, and the companion's instructions. |
 | `companion/daily_api.py` | Routes for all of the above, search, model discovery, and writing exports to disk. |
 | `companion/world.py` | One book's world: scraps, figures, links and answers (`world_*` tables in the book's database), names found in the text, and `next_step()`, which picks the one thing to ask now. The questions are in `QUESTIONS`, with those about the writer's own sentences in `OWN_LINE`. `threads()` finds the lines that put two names together, and `TOGETHER` holds what is asked about them. Pages from Pieces are read where they are and never copied (`pieces()`, `on_page()`, `settle()`). |
@@ -96,7 +101,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/listener.py`, `listener_turn.npy` | The repository's own model as a listener: SmolLM2-135M, layer 24, mean of unit states, partial whitening (power −0.25, as `Memory.observe`), in numpy. Keeps vectors by fingerprint in `listener/heard.sqlite3`, never words. The turn was fitted once on 530 passages from public-domain texts (NLTK's Gutenberg selection: Carroll, Burgess, the King James Bible, Whitman, Shakespeare, Milton, Blake; and US inaugural addresses) and tested on five other authors. |
 | `companion/lookup.py` | Wikipedia, only on a click, only the words shown. `hold_back` turns a streamed `LOOK UP:` line into an offer. |
 | `companion/gather.py` | Read-only import: Obsidian (only vaults listed in its own config), Apple Notes (JXA through `osascript`), files, paste. |
-| `companion/keeper.py` | Starts, loads and stops the local model. A helper process holds a pipe from the app and undoes only what it did when the pipe closes, so quitting and crashing are covered too. `until_ready()` is what a question waits on; asking to wake it again while it is waking changes nothing. A failure has a reason (`memory`, `no_model`, `failed`…) and `details()` tells the rest, without a word of the writer's. Computers with 8 GB or less (`small()`) load it on first use and let it go after ten minutes. |
+| `companion/keeper.py` | Starts, loads and stops the local model. A helper process holds a pipe from the app and undoes only what it did when the pipe closes, so quitting and crashing are covered too. `until_ready()` is what a question waits on; asking to wake it again while it is waking changes nothing. A failure has a reason (`memory`, `no_model`, `failed`…) and `details()` tells the rest, without a word of the writer's. It is woken only when the writer opens or asks the companion (`wake_model()` in `app.py`). Computers with 8 GB or less (`small()`) let it go after ten minutes. |
 | `companion/asking.py` | Streams a single answer with a heartbeat every second, and hangs up on the model when the page stops listening. |
 | `companion/quoting.py` | Checks everything the companion puts in quotation marks against the page, as it streams. |
 | `companion/models.py` | Pydantic request models for FastAPI routes. |
@@ -112,7 +117,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/io_formats.py` | Readable Markdown export (`reader` / `chronology`) and lossless JSON export/import preserving IDs, revisions, playlist duplicates/gaps/versions, uncertainty, privacy, dismissed pairs, and preference state. |
 | `companion/evaluation.py` | Generic acceptance evaluator reading external bundle + answer key outside DB, prompts, and indexes. |
 | `companion/mac/` | `launch_mac.py` (`pywebview` → chromeless Chromium app window → browser fallback, `--dry-run`), `build_mac_app.sh` (`.app` bundle builder), `install_mac.command` (one-click macOS installer), `get.sh` (the one-line install and update), `app_icon.svg` and `Afterimage.icns`, which is drawn from it: draw it again when the SVG changes. |
-| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (10: a model that is slow, refuses, dies or is interrupted, and the copy before an update), `test_world.py` (26: World, import, model starting and stopping, using stand-ins), `test_letters.py` (21: Pieces, voices, what the model is shown and how it is asked) and `test_listener.py` (13: the listener and looking things up, with stand-ins for both). |
+| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (10: a model that is slow, refuses, dies or is interrupted, and the copy before an update), `test_world.py` (27: World, import, model starting and stopping, using stand-ins), `test_letters.py` (24: Pieces, names and dates, voices, what the model is shown and how it is asked) and `test_listener.py` (13: the listener and looking things up, with stand-ins for both). |
 
 ---
 
@@ -157,7 +162,7 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 python3 -m venv companion/.venv
 companion/.venv/bin/pip install -r companion/requirements.txt
 
-# Run all 108 tests
+# Run all 112 tests
 PYTHONPATH=. companion/.venv/bin/python -m unittest discover -s companion/tests -v
 
 # Optional: native macOS Cocoa window & offline embeddings

@@ -2,7 +2,7 @@
 import { Paper } from "./paper.js";
 import { A_FORM, FORMS, firstWords, grain, lattice, sheet, trackRow } from "./sheets.js";
 import { Talk, askFor, talks, wakeModel } from "./talk.js";
-import { $, api, attempt, countWords, esc, send, showToast, slideOver, todayDate, unsaved, words } from "./util.js";
+import { $, api, attempt, countWords, esc, keepPlace, lastPlace, send, showToast, slideOver, todayDate, unsaved, words } from "./util.js";
 
 const ARRIVED = {
   letter: [["unknown", "Nobody says if it arrived"], ["delivered", "It arrived"], ["delayed", "It came late"], ["lost", "It got lost"], ["unsent_draft", "It was never sent"]],
@@ -272,6 +272,8 @@ function drawSheet() {
   }
   paper = new Paper(page.querySelector("textarea"));
   paper.fit();
+  const { id } = piece;
+  for (const type of ["input", "keyup", "mouseup"]) paper.area.addEventListener(type, (e) => keepPlace(id, e.target.selectionEnd));
   const list = page.querySelector("ol");
   if (!list) return;
   const keep = () => changed({ tracks: [...list.children].map((li) => ({ ...Object.fromEntries([...li.querySelectorAll("[data-track]")].map((i) => [i.dataset.track, i.value.trim()])), status: li.dataset.status })).filter((t) => t.title) });
@@ -333,8 +335,11 @@ export async function openPiece(id) {
   attempt(drawKnown);
   if (talking()) attempt(listen);
   const box = $("letter-sheet").querySelector(piece.form === "playlist" && !piece.title ? ".list-title" : "textarea");
+  const at = (box.dataset.field === "body" ? lastPlace(id, box.value.length) : null) ?? box.value.length;
   box.focus({ preventScroll: true });
-  if (box.setSelectionRange) box.setSelectionRange(box.value.length, box.value.length);
+  box.setSelectionRange(at, at);
+  const down = box.dataset.field === "body" ? paper.caretTop() - innerHeight * 0.5 : 0;
+  if (down > innerHeight * 0.22) $("letters-write").scrollTop = down;
 }
 
 const hollow = (p) => ![p.body, p.title, p.subject].some((s) => s?.trim()) && !p.tracks?.length;

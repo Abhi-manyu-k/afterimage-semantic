@@ -20,6 +20,7 @@ from .journal import parse_day
 from .letters import Letters
 from .llm import chat_models, discover_servers
 from .lookup import look_up
+from .pages import name_of
 from .world import World
 
 if TYPE_CHECKING:
@@ -147,6 +148,10 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         spark = letters.next_spark()
         if spark:
             lines.insert(min(1, len(lines)), {"kind": "letter", "date": "", "line": spark["line"], "label": "Something you could write"})
+        left = letters.left_off()
+        if left and left["at"] > max((d["updated_at"] for d in journal.list_days()), default=""):
+            # Whatever they were in the middle of comes first.
+            lines.insert(0, {"kind": "page", "date": "", "line": left["line"], "label": left["label"], "piece": left["id"]})
         return {
             "day": journal.get_day(day),
             "letters": letters.ready(),
@@ -271,7 +276,7 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
                     pieces.append(
                         {
                             "piece_id": p["piece_id"],
-                            "title": p["title"] or "Untitled",
+                            "title": name_of(p),
                             "chapter": p["chapter_title"],
                             "excerpt": around(flat, at, needle),
                         }
@@ -304,7 +309,7 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
     def wake() -> dict[str, Any]:
         """Somebody is about to ask something: bring the model in now, while they think of what."""
         if ctx.active_llm() is not None and not ctx.keeper.awake(ctx.llm.endpoint, ctx.llm.preferred_model):
-            ctx.wake_model(load=True)
+            ctx.wake_model()
         return {"model": model_state()}
 
     @app.get("/api/companion/details")
@@ -369,7 +374,7 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
                 status_code=400, detail="Use an address on this Mac, such as http://127.0.0.1:1234/v1."
             ) from exc
         if req.enabled:
-            ctx.wake_model(load=True)
+            ctx.wake_model()
         else:
             ctx.keeper.rest()
         return {"model": model_state()}

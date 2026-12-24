@@ -1,5 +1,6 @@
 // World: finding out who and what is in the scraps. One question at a time, answered in the writer's own words.
 import { openGather, initGather } from "./gather.js";
+import { Graph } from "./graph.js";
 import { Talk, askFor, talks, wakeModel } from "./talk.js";
 import { startPiece } from "./letters.js";
 import { $, api, askText, attempt, send, showToast, slideOver, todayDate, unsaved } from "./util.js";
@@ -21,6 +22,9 @@ let loose = false; // looking at the notes that are about nobody yet
 let resting = false; // the guide is put away
 let turn = 0; // so a slow answer never lands on a newer question
 let reading = false;
+let view = localStorage.getItem("afterimage.world.view") === "graph" ? "graph" : "lines";
+let graph;
+let tied = null; // the connection whose words are being shown under the graph
 
 const open = () => document.body.dataset.room === "world";
 const connected = () => (document.body.dataset.model || "off") !== "off";
@@ -70,19 +74,26 @@ function draw(fresh = "") {
   list.replaceChildren(entry("story", "Your story"));
   for (const [kind, title] of GROUPS) {
     const some = world.figures.filter((f) => f.kind === kind);
-    if (some.length) list.append(make("h2", { textContent: title }), ...some.map((f) => entry(f.id)));
+    if (!some.length) continue;
+    const head = make("h2", { textContent: title });
+    head.dataset.kind = kind;
+    list.append(head, ...some.map((f) => entry(f.id)));
   }
   const others = world.names.slice(0, 6);
   if (others.length) {
-    list.append(make("h2", { textContent: "Also in your pages" }), ...others.map((n) => make("button", { type: "button", className: "unplaced", textContent: n.name, dir: "auto", onclick: () => { turn++; hideGuide(false); show({ ...n, kind: "name", guess: n.kind, key: `name:${n.name}` }); } })));
+    list.append(make("h2", { textContent: "Also in your pages" }), ...others.map((n) => make("button", { type: "button", className: "unplaced", textContent: n.name, dir: "auto", onclick: () => { turn++; setView("lines", false); hideGuide(false); show({ ...n, kind: "name", guess: n.kind, key: `name:${n.name}` }); } })));
   }
   if (drifting().length) {
-    const b = make("button", { type: "button", className: "unplaced", textContent: "Notes about no one yet", onclick: () => { loose = !loose; closeSide(); draw(); } });
+    const b = make("button", { type: "button", className: "unplaced", textContent: "Notes about no one yet", onclick: () => { const now = !loose; setView("lines", false); loose = now; closeSide(); draw(); } });
     if (loose) b.setAttribute("aria-current", "true");
     list.append(make("h2"), b);
   }
   list.scrollTop = at;
 
+  const seen = view === "graph" && world.figures.length > 0;
+  $("world").classList.toggle("graph", seen);
+  for (const b of $("world-view").children) b.setAttribute("aria-pressed", String((b.value === "graph") === seen));
+  if (seen) return drawGraph(about);
   const box = $("world-threads");
   const same = box.dataset.about === `${about}${loose}`;
   const was = box.scrollTop;
@@ -91,6 +102,44 @@ function draw(fresh = "") {
   else box.replaceChildren(...together(about, fresh));
   box.scrollTop = same ? was : 0;
   box.querySelector(".thread.fresh")?.scrollIntoView({ block: "nearest" });
+  return undefined;
+}
+
+/** Lines or graph. Going to the lines to answer something is not a change of mind, so only a choice is remembered. */
+function setView(to, chosen = true) {
+  view = to;
+  if (chosen) localStorage.setItem("afterimage.world.view", to);
+  loose = false;
+  showTie(null);
+  draw();
+}
+export const seeWorld = async (to) => { if (!open()) await goTo("world"); setView(to); };
+
+const withPages = () => localStorage.getItem("afterimage.world.pages") === "yes"; // names alone are simpler, until asked for more
+
+function drawGraph(about) {
+  $("graph-pages").setAttribute("aria-pressed", String(withPages()));
+  $("graph-none").classList.toggle("hidden", world.threads.length > 0 || world.figures.length < 2);
+  graph.show(world, { pages: withPages() });
+  graph.pick(shownStar || about);
+}
+
+/** What the writer wrote that ties these two together. Pointing shows it, clicking keeps it there. */
+function showTie(tie, stay = false) {
+  tied = tie && stay ? tie : null;
+  $("graph-line").classList.toggle("hidden", !tie);
+  $("graph-line").classList.toggle("stays", stay);
+  if (tie) $("graph-line").replaceChildren(thread(tie, tie.lines, "", ""));
+}
+
+function fromGraph(what) {
+  if (what?.over) { if (!tied) showTie(what.tie || null); return; }
+  if (what?.tie) { showTie(what.tie, true); return; }
+  const had = tied;
+  showTie(null);
+  if (what?.name) attempt(() => (subject === what.name ? closeSide() : openFigure(what.name)));
+  else if (what?.page) attempt(() => (shownStar === what.page ? closeSide() : openStar(what.page)));
+  else if (!had) closeSide();
 }
 
 function together(about, fresh) {
@@ -337,7 +386,7 @@ async function writeScene(prompt = "", { title = "", body = "" } = {}) {
   goTo("book", made.piece_id);
 }
 
-export function hideGuide(away = !resting) {
+function hideGuide(away = !resting) {
   resting = away;
   $("world").classList.toggle("gazing", resting);
   $("guide").inert = resting;
@@ -354,7 +403,7 @@ function openSide(which) {
   $("side-star").classList.toggle("hidden", which !== "star");
 }
 
-export function closeSide() {
+function closeSide() {
   if (!subject && !shownStar) return false;
   saveKnown();
   talk.stop();
@@ -481,6 +530,7 @@ export async function openStar(id, line = "") {
   subject = "";
   shownStar = id;
   openSide("star");
+  if ($("world").classList.contains("graph")) graph.pick(id);
   $("world-side").dataset.kind = "haze";
   $("star-source").textContent = SOURCE[star.source] || "";
   $("star-title").textContent = star.title;
@@ -556,6 +606,7 @@ async function lookForNames() {
 async function arrived(ids) {
   if (!open()) await goTo("world");
   if (subject || shownStar) { behind = ""; closeSide(); }
+  view = "lines"; // there is something to ask about what has just come in
   hideGuide(false);
   await attempt(async () => { await refresh(ids.at(-1)); await nextStep(); });
   lookForNames();
@@ -582,6 +633,13 @@ export async function leaveWorld() {
   document.body.classList.remove("side-open");
 }
 
+/** Esc puts away whatever is on top. */
+export function escapeWorld() {
+  if (tied) return showTie(null);
+  if (closeSide() || $("world").classList.contains("graph")) return undefined;
+  return hideGuide();
+}
+
 export function talkInWorld() {
   if (subject) return tab($("world-side").dataset.tab === "talk" ? "know" : "talk");
   attempt(() => openFigure(step?.owner || "story", "talk"));
@@ -600,6 +658,10 @@ export function initWorld({ openSettings: settings, goTo: go }) {
     if (e.key !== "Enter" || e.isComposing) return;
     if (e.metaKey || e.ctrlKey || (step.kind === "new" && step.new_kind !== "law" && !e.shiftKey)) { e.preventDefault(); keep(); }
   });
+  graph = new Graph($("world-graph"), { chosen: fromGraph });
+  for (const b of $("world-view").children) b.onclick = () => setView(b.value);
+  $("graph-pages").onclick = () => { localStorage.setItem("afterimage.world.pages", withPages() ? "no" : "yes"); draw(); };
+  $("graph-tidy").onclick = () => graph.tidy();
   $("guide-toggle").onclick = () => hideGuide();
   $("world-bring").onclick = openGather;
   $("world-name").onclick = () => nameSomething(shownStar);
