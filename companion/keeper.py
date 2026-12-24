@@ -7,6 +7,7 @@ running is left running, and a model that was already loaded stays loaded."""
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import platform
@@ -115,8 +116,11 @@ def _call(url: str, body: dict[str, Any] | None = None, timeout: float = 3.0) ->
 
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-    with _open(request, timeout=timeout) as reply:
-        return json.loads(reply.read().decode("utf-8", errors="replace") or "{}")
+    try:
+        with _open(request, timeout=timeout) as reply:
+            return json.loads(reply.read().decode("utf-8", errors="replace") or "{}")
+    except http.client.HTTPException as exc:  # it was closed in the middle of a sentence
+        raise ConnectionError(str(exc)) from exc
 
 
 def _answers(endpoint: str) -> bool:

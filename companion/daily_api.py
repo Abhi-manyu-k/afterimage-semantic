@@ -11,13 +11,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import __version__, keeper, muse
+from .door import day_for
 from .io_formats import export_lossless_json, export_readable_markdown
 from .journal import parse_day
-from .letters import Letters
+from .kept import unless_seen
 from .llm import chat_models, discover_servers
 from .lookup import look_up
 from .pages import name_of
@@ -137,30 +138,7 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.get("/api/today/{day}")
     def today(day: str) -> dict[str, Any]:
-        checked(day)
-        lines = muse.afterimages(journal, day)
-        world = World(ctx.db)
-        step = world.next_step()
-        if step["kind"] == "question":
-            # One open question about the book waits among the writer's own lines.
-            lines.insert(min(2, len(lines)), {"kind": "world", "date": "", "line": f"“{step['quote']}” {step['question']}" if step.get("quote") else step["question"], "label": f"Still open about {step['about']}", "owner": step["owner"]})
-        letters = Letters(ctx.db, ctx.listener)
-        spark = letters.next_spark()
-        if spark:
-            lines.insert(min(1, len(lines)), {"kind": "letter", "date": "", "line": spark["line"], "label": "Something you could write"})
-        left = letters.left_off()
-        if left and left["at"] > max((d["updated_at"] for d in journal.list_days()), default=""):
-            # Whatever they were in the middle of comes first.
-            lines.insert(0, {"kind": "page", "date": "", "line": left["line"], "label": left["label"], "piece": left["id"]})
-        return {
-            "day": journal.get_day(day),
-            "letters": letters.ready(),
-            "afterimages": lines,
-            "first_time": step["kind"] == "gather" and not journal.list_days(),
-            "opening": muse.opening(journal, day),
-            "messages": journal.messages(f"day:{day}"),
-            "settings": journal.settings(),
-        }
+        return day_for(journal, ctx.db, checked(day), ctx.listener)
 
     @app.put("/api/days/{day}")
     def save_day(day: str, req: DayUpdate) -> dict[str, Any]:
@@ -168,7 +146,10 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         return journal.save_day(day, **req.model_dump())
 
     @app.get("/api/days")
-    def days() -> dict[str, Any]:
+    def days(request: Request) -> Response:
+        return unless_seen(request, journal.kept, "days", every_day)
+
+    def every_day() -> dict[str, Any]:
         out = []
         for d in journal.list_days():
             first = next(iter(muse.sentences(d["body"])), "")
@@ -261,7 +242,7 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         piece = ctx.db.create_piece(
             {"chapter_id": chapter["chapter_id"], "form": "prose", "title": req.title, "body": req.text}
         )
-        ctx.recompute.recompute_piece(piece["piece_id"])
+        ctx.recompute.touch(piece["piece_id"])
         return {"piece_id": piece["piece_id"], "chapter": chapter["title"] or "Untitled chapter", "book": ctx.db.project_name}
 
     @app.get("/api/search")

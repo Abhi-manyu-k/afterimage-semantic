@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -13,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .config import DEFAULT_LLM_ENDPOINT, DEFAULT_PROJECT_NAME, get_data_dir, sanitize_project_name
+from .kept import Kept
 from .pages import name_of, read_when
 
 SCHEMA_SQL = """
@@ -304,15 +304,27 @@ class CompanionDB:
         self.data_dir = get_data_dir(data_dir)
         self.project_name = sanitize_project_name(project_name)
         self.db_path = project_db_path(self.project_name, self.data_dir)
+        self.kept = Kept(self._connect)
+        self._made: set[str] = set()
         self.init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=15.0, isolation_level=None)
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0, isolation_level=None, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA synchronous=FULL")  # every save is on the disk itself before it counts as saved
         return conn
+
+    def make(self, schema: str) -> None:
+        """Tables another part of the app needs. Looked at once for each book that is opened."""
+        if schema not in self._made:
+            with self.read() as conn:
+                conn.executescript(schema)
+            self._made.add(schema)
+
+    def close(self) -> None:
+        self.kept.close()
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
@@ -1254,7 +1266,13 @@ class CompanionDB:
         }
 
     def copy_to(self, target_project_name: str) -> Path:
+        """A copy under another name, whole even while this one is being written in."""
         dest = project_db_path(target_project_name, self.data_dir)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(self.db_path, dest)
+        with self.read() as conn:
+            target = sqlite3.connect(str(dest))
+            try:
+                conn.backup(target)
+            finally:
+                target.close()
         return dest

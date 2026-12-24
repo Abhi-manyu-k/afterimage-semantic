@@ -6,12 +6,13 @@ import json
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import gather, keeper, muse
 from .asking import told
+from .kept import unless_seen
 from .letters import Letters
 from .llm import LocalLLMClient
 from .world import QUESTIONS, STORY, World, mentions
@@ -176,8 +177,8 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/world")
-    def state() -> dict[str, Any]:
-        return {**world().state(), "letters": Letters(ctx.db).ready()}
+    def state(request: Request) -> Response:
+        return unless_seen(request, ctx.db.kept, "world", lambda: {**world().state(), "letters": Letters(ctx.db).ready()})
 
     @app.post("/api/world/next")
     def next_step(req: NextRequest) -> dict[str, Any]:
@@ -224,7 +225,9 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.get("/api/world/figures/{figure_id}")
     def dossier(figure_id: str) -> dict[str, Any]:
-        return known(lambda: world().dossier(figure_id))
+        d = known(lambda: world().dossier(figure_id))
+        # The lines are what is shown. The whole of every page they are on would be most of the book.
+        return {**d, "stars": [{k: v for k, v in s.items() if k != "body"} for s in d["stars"]]}
 
     @app.patch("/api/world/figures/{figure_id}")
     def edit_figure(figure_id: str, req: FigureEdit) -> dict[str, Any]:
@@ -325,7 +328,7 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
         chapters = ctx.db.list_chapters()
         chapter = chapters[-1] if chapters else ctx.db.create_chapter("Chapter 1")
         piece = ctx.db.create_piece({"chapter_id": chapter["chapter_id"], "form": "prose", "title": req.title, "body": req.body})
-        ctx.recompute.recompute_piece(piece["piece_id"])
+        ctx.recompute.touch(piece["piece_id"])
         return {"piece_id": piece["piece_id"]}
 
     # Bringing notes in --------------------------------------------------

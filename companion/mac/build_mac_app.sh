@@ -43,9 +43,9 @@ cat > "$OUTPUT_APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.10.0</string>
+  <string>0.11.0</string>
   <key>CFBundleVersion</key>
-  <string>0.10.0</string>
+  <string>0.11.0</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSAppleEventsUsageDescription</key>
@@ -65,7 +65,7 @@ set -euo pipefail
 
 REPO_ROOT="${REPO_ROOT}"
 LOG_FILE="\$HOME/Library/Logs/Afterimage Companion.log"
-mkdir -p "\$(dirname "\$LOG_FILE")"
+mkdir -p "\${LOG_FILE%/*}"
 
 if [[ -x "\$REPO_ROOT/companion/.venv/bin/python" ]]; then
   PY="\$REPO_ROOT/companion/.venv/bin/python"
@@ -74,7 +74,8 @@ else
 fi
 
 export PYTHONPATH="\$REPO_ROOT:\${PYTHONPATH:-}"
-exec "\$PY" -m companion.mac.launch_mac >> "\$LOG_FILE" 2>&1
+# Imported rather than run as a file, so that Python can keep the compiled copy of it too.
+exec "\$PY" -c "from companion.mac.launch_mac import main; main()" >> "\$LOG_FILE" 2>&1
 LAUNCHER
 
 chmod +x "$OUTPUT_APP/Contents/MacOS/Afterimage"

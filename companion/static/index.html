@@ -9,9 +9,11 @@
   <link rel="preload" href="/static/fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="/static/fonts/newsreader-latin-opsz-italic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/static/app.css" />
-  <link rel="stylesheet" href="/static/book.css" />
-  <link rel="stylesheet" href="/static/world.css" />
-  <link rel="stylesheet" href="/static/letters.css" />
+  <!-- The other rooms can dress while today is already being written. -->
+  <link rel="stylesheet" href="/static/book.css" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/static/world.css" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="/static/letters.css" media="print" onload="this.media='all'" />
+  <link rel="modulepreload" href="/static/js/main.js" />
 </head>
 <body data-room="today" data-light="night">
   <canvas id="sky" aria-hidden="true"></canvas>
@@ -19,7 +21,7 @@
   <header id="chrome">
     <div class="pywebview-drag-region" id="drag"></div>
     <nav id="rooms" aria-label="Rooms">
-      <a href="#today" data-room="today">Today</a>
+      <a href="#today" data-room="today" aria-current="page">Today</a>
       <a href="#world" data-room="world">World</a>
       <a href="#letters" data-room="letters">Pieces</a>
       <a href="#book" data-room="book">Book</a>
@@ -67,6 +69,58 @@
         <button id="select-star" type="button">Keep it in World</button>
         <button id="select-book" type="button">Copy to book</button>
       </div>
+
+      <!-- What today's page holds, put here by the app, so that there is somewhere to type before anything else has arrived. -->
+      <script type="application/json" id="given">null</script>
+      <script>
+        (() => {
+          const $ = (id) => document.getElementById(id);
+          const given = JSON.parse($("given").textContent);
+          if (!given || !["", "#today"].includes(location.hash)) return;
+          const { day, settings, afterimages: [line = { line: given.opening, label: "A place to start" }] } = given;
+          const { documentElement: root, body } = document;
+          const [area, box, draft] = [$("page-text"), $("page-scroll"), `afterimage_draft_${day.date}`];
+          root.dataset.face = settings.face;
+          root.style.setProperty("--page-size", `${settings.size}px`);
+          body.dataset.light = settings.light === "day" || (day.risen && settings.light !== "night") ? "day" : "night";
+          const [on, sky] = JSON.parse(localStorage.getItem("afterimage.before") || "[]");
+          if (body.dataset.light === "day") root.style.setProperty("--before", on === day.date ? sky : "none");
+          $("page-date").textContent = new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+          $("afterimage-line").textContent = line.line;
+          $("afterimage-source").textContent = line.label;
+          area.value = day.body;
+          try { // words that were still on their way when the app last closed
+            const left = JSON.parse(localStorage.getItem(draft) || "null");
+            if (left && left.at > Date.parse(day.updated_at || 0)) area.value = left.body;
+          } catch { /* nothing left */ }
+          const begun = () => {
+            $("today").classList.toggle("begun", Boolean(area.value.trim()));
+            $("today").style.setProperty("--begun", Math.min(1, area.value.trim().split(/\s+/).filter(Boolean).length / 25));
+          };
+          let moved = false;
+          const settle = () => { // all of the page is as tall as its text, and a long one opens at the line being written
+            if (body.classList.contains("ready") || moved) return;
+            area.style.height = `${area.scrollHeight}px`;
+            const last = area.getBoundingClientRect().bottom - settings.size * 1.38;
+            if (area.value.trim() && last > innerHeight * 0.62) box.scrollTop += last - innerHeight * 0.44;
+          };
+          const typed = () => {
+            try { localStorage.setItem(draft, JSON.stringify({ body: area.value, at: Date.now() })); } catch { /* storage full or off */ }
+            begun();
+            settle();
+          };
+          area.addEventListener("input", typed);
+          for (const type of ["wheel", "mousedown"]) addEventListener(type, () => (moved = true), { once: true, passive: true });
+          begun();
+          area.setSelectionRange(area.value.length, area.value.length);
+          area.focus({ preventScroll: true });
+          settle();
+          document.fonts?.load(`${settings.size}px Newsreader`).then(settle);
+          body.classList.add("here");
+          window.early = () => area.removeEventListener("input", typed); // the rest of the page has come, and takes it from here
+          fetch("/api/awake", { method: "POST" }).catch(() => {});
+        })();
+      </script>
 
       <footer id="page-foot">
         <span id="page-count"></span>

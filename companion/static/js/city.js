@@ -14,7 +14,8 @@ function dice(seed) {
 /** Heights run up from the bottom of the canvas. Everything wraps round at the edges. */
 class Row {
   constructor(seed) {
-    this.x = Object.assign(document.createElement("canvas"), { width: WIDE, height: HIGH }).getContext("2d", { willReadFrequently: true });
+    const canvas = typeof document === "undefined" ? new OffscreenCanvas(WIDE, HIGH) : Object.assign(document.createElement("canvas"), { width: WIDE, height: HIGH });
+    this.x = canvas.getContext("2d", { willReadFrequently: true });
     this.x.fillStyle = this.x.strokeStyle = "#fff";
     this.r = dice(seed);
   }

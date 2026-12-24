@@ -12,9 +12,12 @@ export const firstWords = (p, most = 64) => {
   return said.length > most ? `${said.slice(0, most).replace(/\s\S*$/, "")}…` : said;
 };
 
+/** As much of the text as a small sheet has room for. A pile would be slow if every card carried its whole page. */
+export const glimpse = (p) => (p.body || "").slice(0, 800);
+
 const body = (p, mode, hint) => (mode === "edit"
   ? `<div><textarea class="sheet-body" data-field="body" rows="1" placeholder="${esc(hint)}" aria-label="The ${esc(p.form)}" spellcheck="false" autocomplete="off" dir="auto"></textarea></div>`
-  : `<div class="sheet-body" dir="auto">${p.form === "note" ? lines(p.body) : esc(p.body)}</div>`);
+  : `<div class="sheet-body" dir="auto">${((text) => (p.form === "note" ? lines(text) : esc(text)))(mode === "mini" ? glimpse(p) : p.body)}</div>`);
 const line = (p, mode, field, hint, cls = "") => (mode === "edit"
   ? `<input class="${cls}" data-field="${field}" placeholder="${esc(hint)}" aria-label="${esc(hint)}" dir="auto" autocomplete="off" spellcheck="false" />`
   : p[field] ? `<p class="${cls}" dir="auto">${esc(p[field])}</p>` : "");

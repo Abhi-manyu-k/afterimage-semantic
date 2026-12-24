@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .config import DEFAULT_LLM_ENDPOINT, get_data_dir
+from .kept import Kept
 
 SNAPSHOT_MINUTES = 5
 LARGE_CUT_CHARS = 200
@@ -90,6 +91,7 @@ class Journal:
     def __init__(self, data_dir: Path | str | None = None):
         self.data_dir = get_data_dir(data_dir)
         self.path = self.data_dir / "journal.sqlite3"
+        self.kept = Kept(self._connect)
         with self._open() as conn:
             conn.executescript(SCHEMA_SQL)
         try:
@@ -97,12 +99,16 @@ class Journal:
         except OSError:
             pass
 
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.path), timeout=15.0, isolation_level=None, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        return conn
+
     @contextmanager
     def _open(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.path), timeout=15.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
+        conn = self._connect()
         try:
-            conn.execute("PRAGMA journal_mode=WAL")
             yield conn
         finally:
             conn.close()
@@ -209,6 +215,9 @@ class Journal:
 
     def list_days(self) -> list[dict[str, Any]]:
         """Every page that holds writing, oldest first."""
+        return list(self.kept("days", self._list_days))
+
+    def _list_days(self) -> list[dict[str, Any]]:
         with self._open() as conn:
             rows = conn.execute("SELECT * FROM days WHERE TRIM(body) != '' ORDER BY date ASC").fetchall()
         return [self._day(r) for r in rows]

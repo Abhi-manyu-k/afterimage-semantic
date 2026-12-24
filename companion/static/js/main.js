@@ -115,14 +115,21 @@ initSettings();
 initPalette({ list: commands, goTo });
 
 await attempt(async () => {
-  const { settings } = await api("/api/settings");
+  // Today's page came with everything it needs. Any other way in has to ask.
+  const given = room() === "today" && document.body.classList.contains("here") && JSON.parse($("given").textContent);
+  const { settings } = given || await api("/api/settings");
   light = settings.light;
   setPlace(settings.horizon);
   applyType(settings);
   useSettings(settings);
+  if (given && given.day.date === todayDate()) {
+    window.early();
+    sky.show(true);
+    return openDay(given.day.date, given);
+  }
   await goTo(["world", "letters", "mornings", "book"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "today");
 });
-await Promise.race([document.fonts?.ready, new Promise((ok) => setTimeout(ok, 500))]); // so that no word changes shape once it's there
+if (!document.body.classList.contains("here")) await Promise.race([document.fonts?.ready, new Promise((ok) => setTimeout(ok, 500))]); // so that no word changes shape once it's there
 document.body.classList.add("ready");
 attempt(refreshModel);
 document.querySelector('[data-setting="light"]').addEventListener("click", (e) => {

@@ -228,6 +228,7 @@ export function skyFor(date) {
 
 let place = "city";
 /** What stands on the horizon: "city", or "hills" (and, some mornings, the sea). */
+export const horizon = () => place;
 export function setPlace(name) { place = name === "hills" ? "hills" : "city"; }
 
 /** Where the camera looks when it isn't looking up. */
@@ -237,7 +238,7 @@ let drawn;
 export class SkyPainter {
   constructor(canvas) {
     this.canvas = canvas;
-    const gl = canvas.getContext("webgl", { antialias: false, preserveDrawingBuffer: true, powerPreference: "low-power" });
+    const gl = canvas.getContext("webgl", { antialias: false, powerPreference: "low-power" });
     if (!gl) return;
     const program = gl.createProgram();
     for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
@@ -302,19 +303,108 @@ export function gradientFor(sky, light) {
   return light < 0.3 ? "linear-gradient(#080c18, #111830)" : `linear-gradient(${dawn[0]} 45%, ${dawn[1]} 78%, ${dawn[2]})`;
 }
 
-let painter;
+// Who holds the brush ------------------------------------------------
+
+/** Paints on the page itself. For a Mac whose web view can't do it apart. */
+class Here {
+  constructor(canvas, shown) { Object.assign(this, { canvas, shown }); this.mend(); canvas.addEventListener("webglcontextlost", (e) => e.preventDefault()); canvas.addEventListener("webglcontextrestored", () => { this.mend(); if (this.last) this.paint(this.last); }); }
+  mend() { this.painter = new SkyPainter(this.canvas); }
+  paint(what) {
+    this.last = what;
+    const { canvas } = this;
+    if (canvas.width !== what.w || canvas.height !== what.h) Object.assign(canvas, { width: what.w, height: what.h });
+    if (!this.painter.paint(what.sky, what.light, what)) canvas.style.background = gradientFor(what.sky, what.light);
+    this.shown();
+  }
+}
+
+const helper = new Promise((ready) => {
+  if (typeof document === "undefined" || !window.Worker || !HTMLCanvasElement.prototype.transferControlToOffscreen) return ready(null);
+  let worker;
+  try { worker = new Worker(new URL("./sky-worker.js", import.meta.url), { type: "module" }); } catch { return ready(null); }
+  const waiting = setTimeout(() => { worker.terminate(); ready(null); }, 8000);
+  worker.onerror = () => { clearTimeout(waiting); ready(null); };
+  worker.onmessage = ({ data }) => { // the first thing it says is whether it can
+    worker.onmessage = null;
+    clearTimeout(waiting);
+    if (!data.able) worker.terminate();
+    ready(data.able ? worker : null);
+  };
+});
+
+/** Paints in the worker, one picture at a time. While it is busy only the newest wish is kept. */
+class Away {
+  constructor(canvas, worker, shown, failed) {
+    const own = canvas.transferControlToOffscreen();
+    this.worker = worker;
+    worker.addEventListener("error", failed, { once: true });
+    worker.addEventListener("message", ({ data }) => {
+      if (data.failed) return failed();
+      if (!data.painted) return;
+      this.busy = false;
+      shown();
+      if (this.next) { const next = this.next; this.next = null; this.paint(next); }
+    });
+    worker.postMessage({ canvas: own }, [own]);
+  }
+  paint(what) {
+    if (this.busy) { this.next = what; return; }
+    this.busy = true;
+    this.worker.postMessage(what);
+  }
+}
+
+// Small skies ---------------------------------------------------------
+
+let brush;
+function paintSmall(ctx, { sky, light, w, h, detail, city }, x) {
+  brush ??= new SkyPainter(document.createElement("canvas"));
+  Object.assign(brush.canvas, { width: w, height: h });
+  if (brush.paint(sky, light, { w, h, detail, city })) ctx.drawImage(brush.canvas, x, 0);
+  else { ctx.fillStyle = gradientFor(sky, light).match(/#\w{6}/)[0]; ctx.fillRect(x, 0, w, h); }
+}
+
+const kept = new Map(); // pictures already made, by what is in them
+let keeping = 0; // how many dots they come to
+let wishes = [];
+/** Draw a small sky at `x`, at once if it has been made before. All those asked for together are made in one go. */
+export function smallSky(ctx, wish, x = 0) {
+  const what = { detail: 1, city: place === "city", ...wish };
+  const name = JSON.stringify([what.sky.seed, what.light, what.w, what.h, what.detail, what.city]);
+  const had = kept.get(name);
+  if (had) { ctx.drawImage(had, x, 0); return; }
+  wishes.push({ ctx, what, x, name });
+  if (wishes.length > 1) return;
+  queueMicrotask(async () => {
+    const worker = await helper;
+    const mine = wishes;
+    wishes = [];
+    if (!worker) { mine.forEach((m) => paintSmall(m.ctx, m.what, m.x)); return; }
+    const id = Math.random();
+    worker.addEventListener("message", function made({ data }) {
+      if (data.id !== id) return;
+      worker.removeEventListener("message", made);
+      data.made.forEach((bitmap, i) => {
+        const m = mine[i];
+        if (!bitmap) return paintSmall(m.ctx, m.what, m.x);
+        kept.set(m.name, bitmap);
+        keeping += bitmap.width * bitmap.height;
+        m.ctx.drawImage(bitmap, m.x, 0);
+      });
+      while (keeping > 6e6) { const [[oldest, bitmap]] = kept; keeping -= bitmap.width * bitmap.height; bitmap.close(); kept.delete(oldest); }
+    });
+    worker.postMessage({ id, pictures: mine.map((m) => m.what) });
+  });
+}
+
 /** A small painted sky for a stamp or a record sleeve. The same words always give the same one. */
 export function picture(canvas, words) {
   const number = Math.floor(seeded(words)() * 3000);
   const sky = skyFor(new Date(Date.UTC(2020, 0, 1 + number)).toISOString().slice(0, 10));
-  const light = 0.86 + ((number * 7) % 10) * 0.05;
-  const { width: w, height: h } = canvas;
-  const ctx = canvas.getContext("2d");
-  painter ??= new SkyPainter(document.createElement("canvas"));
-  if (painter.canvas.width < w || painter.canvas.height < h) Object.assign(painter.canvas, { width: Math.max(w, painter.canvas.width), height: Math.max(h, painter.canvas.height) });
-  if (painter.paint({ ...sky, clouds: 0.5 }, light, { w, h, city: false })) ctx.drawImage(painter.canvas, 0, painter.canvas.height - h, w, h, 0, 0, w, h);
-  else { ctx.fillStyle = gradientFor(sky, light).match(/#\w{6}/)[0]; ctx.fillRect(0, 0, w, h); }
+  smallSky(canvas.getContext("2d"), { sky: { ...sky, clouds: 0.5 }, light: 0.86 + ((number * 7) % 10) * 0.05, w: canvas.width, h: canvas.height, city: false });
 }
+
+// The sky behind everything --------------------------------------------
 
 const DRIFTS = 9000; // how long the clouds move after you arrive somewhere
 const VISIBLE = 0.009; // the smallest change of light anyone could see
@@ -324,7 +414,7 @@ const VISIBLE = 0.009; // the smallest change of light anyone could see
 export class LiveSky {
   constructor(canvas) {
     this.canvas = canvas;
-    this.painter = new SkyPainter(canvas);
+    this.takeBrush();
     this.light = 0;
     this.target = 0;
     this.speed = 1;
@@ -338,8 +428,23 @@ export class LiveSky {
     this.tiltTo = 0;
     addEventListener("resize", () => this.wake());
     document.addEventListener("visibilitychange", () => this.wake());
-    canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
-    canvas.addEventListener("webglcontextrestored", () => { this.painter = new SkyPainter(canvas); this.wake(); });
+  }
+
+  /** Painting happens apart from the page wherever it can, and on the page where it can't. */
+  async takeBrush() {
+    const shown = () => this.canvas.classList.add("up");
+    const worker = await helper;
+    if (worker) {
+      this.easel = new Away(this.canvas, worker, shown, () => { // its canvas is spoken for, so it needs another
+        if (this.easel instanceof Here) return;
+        const fresh = this.canvas.cloneNode();
+        this.canvas.replaceWith(fresh);
+        this.canvas = fresh;
+        this.easel = new Here(fresh, shown);
+        this.wake();
+      });
+    } else this.easel = new Here(this.canvas, shown);
+    this.wake();
   }
 
   setDate(date) { const next = skyFor(date); if (JSON.stringify(next) === JSON.stringify(this.sky)) return; this.sky = next; this.wake(); }
@@ -371,7 +476,7 @@ export class LiveSky {
 
   tick(now) {
     this.frame = 0;
-    if (!this.sky || !this.shown || document.hidden) return;
+    if (!this.easel || !this.sky || !this.shown || document.hidden) return;
     const looking = Math.abs(this.tiltTo - this.up.tilt) > 0.001;
     const moving = looking || Math.abs(this.target - this.light) >= VISIBLE;
     const left = this.until - now;
@@ -393,9 +498,7 @@ export class LiveSky {
   paint() {
     // Soft shapes don't need every pixel; this keeps laptops cool.
     const scale = Math.min(devicePixelRatio || 1, 1.5) * 0.8;
-    const w = Math.max(2, Math.round(innerWidth * scale));
-    const h = Math.max(2, Math.round(innerHeight * scale));
-    if (this.canvas.width !== w || this.canvas.height !== h) Object.assign(this.canvas, { width: w, height: h });
-    if (!this.painter.paint(this.sky, this.light, { time: this.time, up: this.up })) this.canvas.style.background = gradientFor(this.sky, this.light);
+    const [w, h] = [innerWidth, innerHeight].map((n) => Math.max(2, Math.round(n * scale)));
+    this.easel.paint({ sky: this.sky, light: this.light, time: this.time, up: { ...this.up }, city: place === "city", w, h });
   }
 }

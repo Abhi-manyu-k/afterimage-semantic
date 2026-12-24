@@ -22,6 +22,19 @@ export async function api(path, opts = {}) {
   return (res.headers.get("content-type") || "").includes("json") ? res.json() : res.text();
 }
 
+/** Something long that a room is drawn from. When nothing has changed since it was last asked for, this gives back the very
+    same object, so the room can see at a glance that there is nothing to draw again. */
+const had = new Map();
+export async function latest(path) {
+  const last = had.get(path);
+  const res = await fetch(path, { cache: "no-store", headers: last ? { "If-None-Match": last.tag } : {} }).catch(() => null);
+  if (res?.status === 304) return last.value;
+  if (!res?.ok) return api(path); // which knows how to say what is wrong
+  const value = await res.json();
+  had.set(path, { tag: res.headers.get("etag"), value });
+  return value;
+}
+
 export const send = (method, path, body) => api(path, { method, body: JSON.stringify(body ?? {}) });
 
 let toastTimer;
@@ -62,6 +75,7 @@ export function unsaved(name, value) {
   if (value) waiting.add(name); else waiting.delete(name);
   if (before !== waiting.size > 0) window.pywebview?.api?.unsaved?.(!before);
 }
+addEventListener("pywebviewready", () => waiting.size && window.pywebview.api.unsaved(true)); // the window may have come late
 
 /** Make a change that moves things sideways, and let them glide there. Only the finished picture slides, so nothing is laid
     out or drawn again on the way. */

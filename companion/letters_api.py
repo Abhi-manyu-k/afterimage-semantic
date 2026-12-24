@@ -6,12 +6,13 @@ import json
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import muse
 from .asking import told
+from .kept import unless_seen
 from .letters import Letters
 from .llm import LocalLLMClient
 from .quoting import as_written
@@ -205,8 +206,8 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/letters")
-    def state() -> dict[str, Any]:
-        return letters().state()
+    def state(request: Request) -> Response:
+        return unless_seen(request, ctx.db.kept, "letters", letters().state)
 
     @app.post("/api/letters/begin")
     def begin(req: Begin) -> dict[str, Any]:
@@ -228,7 +229,7 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
         made = known(lambda: room.add(req.form or "prose", **{k: v for k, v in req.details().items() if isinstance(v, str)}))
         if req.tracks:
             made = known(lambda: room.edit(made["id"], tracks=[t.model_dump() for t in req.tracks]))
-        ctx.recompute.recompute_piece(made["id"])
+        ctx.recompute.touch(made["id"])
         return made
 
     @app.get("/api/letters/{piece_id}")
@@ -238,7 +239,7 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
     @app.patch("/api/letters/{piece_id}")
     def edit(piece_id: str, req: Piece) -> dict[str, Any]:
         out = known(lambda: letters().edit(piece_id, form=req.form, **req.details()))
-        ctx.recompute.recompute_piece(piece_id)
+        ctx.recompute.touch(piece_id)
         return out
 
     @app.post("/api/letters/{piece_id}/place")

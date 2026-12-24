@@ -1,4 +1,4 @@
-# Afterimage Companion (v0.10.0) — UI & Engineering Handover
+# Afterimage Companion (v0.11.0) — UI & Engineering Handover
 
 A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
 
@@ -40,6 +40,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `static/js/main.js` | Rooms, shortcuts, the `⌘K` command list, startup. |
 | `static/js/today.js` | The daily page: saving, drafts, sunrise, caret following, selection bar, finishing, versions. |
 | `static/js/sky.js` | The sky as one WebGL shader. The date seeds its colours, so a day always looks like itself. Also draws the Mornings strips and the saved picture. `up.tilt` turns it into the plain night behind World. |
+| `static/js/sky-worker.js` | Where the sky is really painted: a worker with the canvas handed over to it, so no key waits for a cloud. `sky.js` paints on the page itself where a web view can't do that (`Here` and `Away`). |
 | `static/js/city.js` | Draws the old city on the horizon once, as three rows of roofs plus lamps, and hands it to `sky.js` as a texture. The hills are the other choice in Settings. |
 | `static/js/letters.js`, `sheets.js` | The Pieces room, and how each form (page, letter, postcard, email, note, playlist) looks. |
 | `static/js/world.js` | World: the names (left), the lines that put them together (middle), the guide with one question at a time, and the side panel. |
@@ -65,6 +66,9 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 
 ### Rules worth keeping
 - Never wait on the network before keeping words: `today.js` puts a draft in `localStorage` on every keystroke, then saves after 500 ms.
+- The first page is typeable before any module has run: the script at the end of `#today` in `index.html` fills it in from `#given`, puts the cursor there and keeps drafts. `main.js` takes over through `window.early()`. Nothing that makes the page wait belongs before that script.
+- A room is asked for with `latest(path)`, which gives back the very same object when nothing has changed, and a room redraws only when it is given another one. Whatever is drawn twice should look at that first.
+- Saving never re-reads the book. `touch()` marks a piece, and whoever needs its facets or vectors works them out then.
 - In `book.js`, `flushAutosave` reads the piece id and its text together, and runs before any change of piece. Splitting those loses words.
 - The browser reveals the caret by itself on each key, which cancels native smooth scrolling. `followCaret` drives its own.
 - In World, every name and every line is a real button, so it works without a mouse.
@@ -75,6 +79,11 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 - The watch on the model's state never ends on a failed check. In 0.8 one lost reply left “waking up” there for good.
 - Keep `"Afterimage Companion"` in `<meta name="description">`, and load nothing from another host. Tests check both.
 
+### How it opens
+`launch_mac.py` starts listening, then opens the window and the books side by side. `door.py` answers for the page and the static files by itself, with nothing but the standard library, the journal and the open book; FastAPI and the rest are brought in once the page says it is there (`POST /api/awake`), and any other request waits for them. The names of static files carry a stamp of their contents (`/static/~stamp/…`), so the web view keeps them for good and an update is never mixed with the version before. Keys pressed before the page is there are held (`_Keys`) and typed into it in order; ⌘ keys go through. If the start fails, the window says why.
+
+`kept.py` is why the rooms are quick: a result is kept until SQLite's `data_version` says that anything was written, by this process or another. There is nothing to invalidate by hand.
+
 ### The Mac window
 `mac/launch_mac.py` lets the page run behind the traffic lights and then adds `native-mac` to `<html>`, which pads Book's bar and turns on the drag areas (`.pywebview-drag-region`). If that fails, the ordinary title bar stays. The page reports unsaved words through `pywebview.api.unsaved()`, and closing waits up to two seconds for them.
 
@@ -84,10 +93,12 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 
 | File | Role |
 |---|---|
-| `companion/__init__.py` | Package version (`__version__ = "0.10.0"`). |
+| `companion/__init__.py` | Package version (`__version__ = "0.11.0"`). |
 | `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
+| `companion/door.py` | The front door: the first page with today's words in it, static files, and the wait for the rest. |
+| `companion/kept.py` | Results kept until the database changes, and answers of "nothing new" (304) to a page that has the last one. |
 | `companion/journal.py` | Morning pages, earlier wording, conversations, app settings and daily backups in `journal.sqlite3`, apart from every book. |
 | `companion/safety.py` | Copies every database to `backups/before-<version>/`, reads each copy back, and only then lets a new version open them. |
 | `companion/pages.py` | What a page is called when it has no title, and how a date written in words or numbers is read (`read_when`: day before month, and nothing guessed when there is no year). |
@@ -105,7 +116,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/asking.py` | Streams a single answer with a heartbeat every second, and hangs up on the model when the page stops listening. |
 | `companion/quoting.py` | Checks everything the companion puts in quotation marks against the page, as it streams. |
 | `companion/models.py` | Pydantic request models for FastAPI routes. |
-| `companion/app.py` | FastAPI loopback-only REST server, static mount, `active_llm()` gate, `/api/llm/test`. Refuses any request whose `Host` is not loopback or whose `Origin` is another site. |
+| `companion/app.py` | FastAPI loopback-only REST server, `settle_in()` (the daily copies and one quiet read through the book, after the page is up), `active_llm()` gate, `/api/llm/test`. Refuses any request whose `Host` is not loopback or whose `Origin` is another site. |
 | `companion/multilingual.py` | Unicode NFC tokenization, script detection, RTL dominance, span-preserving sentence splitter (`।`, `۔`), compact Devanagari/Urdu-to-Latin folding. |
 | `companion/embeddings.py` | Pluggable offline embeddings (`AFTERIMAGE_EMBEDDING_MODEL`, default `sentence-transformers/all-MiniLM-L6-v2`, `local_files_only=True`, isolated SQLite `_neural_provider_key`) with corpus-level multilingual lexical TF-IDF fallback. |
 | `companion/recompute.py` | Span-verified claim/facet extraction (`_ACTION_BUCKETS`, `_TIME_EXPR_RE`, `_RITUAL_RE`, `_NARRATIVE_ACTOR_RE`, `_NOTICE_OR_CATALOGUE_RE`), stale-connection invalidation. |
@@ -117,7 +128,7 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `companion/io_formats.py` | Readable Markdown export (`reader` / `chronology`) and lossless JSON export/import preserving IDs, revisions, playlist duplicates/gaps/versions, uncertainty, privacy, dismissed pairs, and preference state. |
 | `companion/evaluation.py` | Generic acceptance evaluator reading external bundle + answer key outside DB, prompts, and indexes. |
 | `companion/mac/` | `launch_mac.py` (`pywebview` → chromeless Chromium app window → browser fallback, `--dry-run`), `build_mac_app.sh` (`.app` bundle builder), `install_mac.command` (one-click macOS installer), `get.sh` (the one-line install and update), `app_icon.svg` and `Afterimage.icns`, which is drawn from it: draw it again when the SVG changes. |
-| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (10: a model that is slow, refuses, dies or is interrupted, and the copy before an update), `test_world.py` (27: World, import, model starting and stopping, using stand-ins), `test_letters.py` (24: Pieces, names and dates, voices, what the model is shown and how it is asked) and `test_listener.py` (13: the listener and looking things up, with stand-ins for both). |
+| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (10: a model that is slow, refuses, dies or is interrupted, and the copy before an update), `test_world.py` (28: World, import, model starting and stopping, using stand-ins), `test_letters.py` (24: Pieces, names and dates, voices, what the model is shown and how it is asked), `test_listener.py` (13: the listener and looking things up, with stand-ins for both) and `test_launch.py` (15: the front door, keys pressed early, nothing kept going stale, words surviving a crash, and the sky's painter; the last needs Node and is skipped without it). |
 
 ---
 
@@ -127,7 +138,7 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 
 | Group | Endpoints |
 |---|---|
-| Health & Projects | `GET /api/health` · `GET /api/projects` · `POST /api/projects` · `POST /api/projects/{name}/select` |
+| Health & Projects | `POST /api/awake` · `GET /api/health` · `GET /api/projects` · `POST /api/projects` · `POST /api/projects/{name}/select` |
 | Manuscript & Chapters | `GET /api/manuscript` · `POST /api/chapters` · `PATCH /api/chapters/{chapter_id}` · `DELETE /api/chapters/{chapter_id}` · `POST /api/chapters/reorder` |
 | Pieces, Revisions & Playlists | `POST /api/pieces` · `GET /api/pieces/{piece_id}` · `PATCH /api/pieces/{piece_id}` · `POST /api/pieces/{piece_id}/checkpoint` · `DELETE /api/pieces/{piece_id}` · `POST /api/pieces/{piece_id}/restore` · `POST /api/pieces/reorder` · `GET /api/pieces/{piece_id}/revisions` · `POST /api/pieces/{piece_id}/revisions/{revision_id}/restore` · `PUT /api/pieces/{piece_id}/playlist` |
 | Perspective & Replies | `POST /api/pieces/{piece_id}/perspective` · `POST /api/pieces/{piece_id}/reply-draft` · `POST /api/reply-drafts/{draft_id}/accept` · `POST /api/reply-drafts/{draft_id}/discard` |
@@ -162,7 +173,7 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 python3 -m venv companion/.venv
 companion/.venv/bin/pip install -r companion/requirements.txt
 
-# Run all 112 tests
+# Run all 128 tests
 PYTHONPATH=. companion/.venv/bin/python -m unittest discover -s companion/tests -v
 
 # Optional: native macOS Cocoa window & offline embeddings
