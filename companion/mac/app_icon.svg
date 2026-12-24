@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FCF9F3"/>
+      <stop offset="100%" stop-color="#EFE9DC"/>
+    </linearGradient>
+    <linearGradient id="terracotta" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#AE5B3E"/>
+      <stop offset="100%" stop-color="#8C422B"/>
+    </linearGradient>
+  </defs>
+  <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#paper)" stroke="#D9D0BF" stroke-width="6"/>
+  <!-- Quiet ruled margin echo (two overlapping book pages / afterimage) -->
+  <rect x="134" y="114" width="212" height="284" rx="14" fill="none" stroke="#CBBFA9" stroke-width="10"/>
+  <rect x="166" y="114" width="212" height="284" rx="14" fill="#FCF9F3" stroke="#2D2824" stroke-width="10"/>
+  <!-- Minimalist serif line marks -->
+  <line x1="208" y1="196" x2="334" y2="196" stroke="#2D2824" stroke-width="10" stroke-linecap="round"/>
+  <line x1="208" y1="242" x2="310" y2="242" stroke="#6E655D" stroke-width="9" stroke-linecap="round"/>
+  <line x1="208" y1="286" x2="278" y2="286" stroke="#6E655D" stroke-width="9" stroke-linecap="round"/>
+  <!-- Small terracotta bookmark / dot -->
+  <circle cx="326" cy="336" r="16" fill="url(#terracotta)"/>
+</svg>
