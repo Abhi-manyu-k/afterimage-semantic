@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -15,6 +18,7 @@ from pathlib import Path
 
 import uvicorn
 
+from companion import __version__
 from companion.ambiguity import check_both_ways
 from companion.app import create_app
 from companion.config import validate_loopback_url
@@ -880,8 +884,6 @@ class CompanionUnitTest(unittest.TestCase):
     def test_mac_launcher_dry_run_and_app_bundle_builder(self) -> None:
         import plistlib
         import stat
-        import subprocess
-        import sys
 
         repo_root = Path(__file__).resolve().parents[2]
         env = dict(os.environ)
@@ -897,7 +899,7 @@ class CompanionUnitTest(unittest.TestCase):
         self.assertEqual(dry.returncode, 0, dry.stderr + dry.stdout)
         payload = json.loads(dry.stdout.strip().splitlines()[-1])
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["version"], "0.8.0")
+        self.assertEqual(payload["version"], "0.8.1")
 
         app_path = self.data_dir / "Afterimage.app"
         build = subprocess.run(
@@ -910,10 +912,38 @@ class CompanionUnitTest(unittest.TestCase):
         self.assertEqual(build.returncode, 0, build.stderr + build.stdout)
         plist_data = plistlib.loads((app_path / "Contents" / "Info.plist").read_bytes())
         self.assertEqual(plist_data["CFBundleName"], "Afterimage")
-        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.8.0")
+        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.8.1")
         launcher = app_path / "Contents" / "MacOS" / "Afterimage"
         self.assertTrue(launcher.exists())
         self.assertTrue(bool(os.stat(launcher).st_mode & stat.S_IXUSR))
+
+    def test_the_window_never_opens_on_a_page_kept_from_an_earlier_version(self) -> None:
+        """0.4.0 let the Mac keep its page, so a newer app at the same address opened on the old one."""
+        fake = self.data_dir / "fake"
+        fake.mkdir(parents=True)
+        (fake / "webview.py").write_text(
+            "import urllib.request\n"
+            "settings = {}\n"
+            "class Event:\n"
+            "    def __iadd__(self, _): return self\n"
+            "class Window:\n"
+            "    native = None\n"
+            "    class events: before_show, loaded, closing = Event(), Event(), Event()\n"
+            "def create_window(_title, url, **_):\n"
+            "    global opened\n"
+            "    opened = url\n"
+            "    return Window()\n"
+            "def start(**_):\n"
+            "    reply = urllib.request.urlopen(opened)\n"
+            "    print(opened, reply.headers['Cache-Control'], b'id=\"letters\"' in reply.read())\n",
+            encoding="utf-8",
+        )
+        repo = Path(__file__).resolve().parents[2]
+        out = subprocess.run(
+            [sys.executable, "-m", "companion.mac.launch_mac", "--port", str(_free_port()), "--data-dir", str(self.data_dir / "d")],
+            cwd=repo, env={**os.environ, "PYTHONPATH": f"{fake}{os.pathsep}{repo}"}, capture_output=True, text=True, timeout=30,
+        )
+        self.assertRegex(out.stdout.strip(), rf"^http://127\.0\.0\.1:\d+/\?v={re.escape(__version__)} no-store True$", out.stderr)
 
     def test_mac_one_click_installer_script_end_to_end(self) -> None:
         import plistlib
@@ -963,7 +993,7 @@ class CompanionUnitTest(unittest.TestCase):
         self.assertEqual(sentinel.read_bytes(), sentinel_bytes)
         plist_data = plistlib.loads((app_output / "Contents" / "Info.plist").read_bytes())
         self.assertEqual(plist_data["CFBundleName"], "Afterimage")
-        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.8.0")
+        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.8.1")
         launcher = app_output / "Contents" / "MacOS" / "Afterimage"
         self.assertTrue(launcher.exists())
         self.assertTrue(bool(os.stat(launcher).st_mode & stat.S_IXUSR))
