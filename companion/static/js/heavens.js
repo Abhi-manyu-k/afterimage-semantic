@@ -469,10 +469,22 @@ export class Heavens {
       const lift = m.straight ? 0 : Math.sin(e * Math.PI) * 0.09;
       return { x: m.from.x + (m.star.tx - m.from.x) * e + lift * 0.6, y: m.from.y + (m.star.ty - m.from.y) * e + lift };
     };
-    for (let i = 22; i >= 0; i--) {
-      const k = t - i * 0.009;
-      if (k > 0) this.star(at(k), m.star.kind, i ? 26 * (1 - i / 24) : 58, i ? 0.42 * (1 - i / 23) : 1, !i);
+    const x = this.x;
+    const [r, g, b] = COLOR[m.star.kind];
+    x.strokeStyle = `rgb(${r},${g},${b})`;
+    x.lineCap = "butt";
+    let from = this.toScreen(at(Math.max(0, t - 0.24)));
+    for (let i = 1; i <= 24; i++) {
+      const to = this.toScreen(at(Math.max(0, t - 0.24 + i * 0.01)));
+      x.globalAlpha = Math.pow(i / 24, 2) * 0.75;
+      x.lineWidth = 0.4 + (i / 24) * 1.8;
+      x.beginPath();
+      x.moveTo(from.x, from.y);
+      x.lineTo(to.x, to.y);
+      x.stroke();
+      from = to;
     }
+    this.star(at(t), m.star.kind, 58, 1, true);
     Object.assign(m.star, at(t));
     if (t < 1) return true;
     m.star.born = now;
@@ -491,6 +503,8 @@ export class Heavens {
         p = { x: f.core.x, y: Math.max(low, Math.min(f.core.y, this.floor)) };
       }
       const s = this.toScreen(p);
+      // A name that would sit behind the question steps aside for it.
+      label.classList.toggle("under", s.y > this.size.h - GUIDE - 24 && !label.classList.contains("near"));
       label.style.transform = `translate(${s.x.toFixed(1)}px, ${(s.y + (moon ? 6 : 15)).toFixed(1)}px) translateX(-50%)`;
     }
   }

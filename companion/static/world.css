@@ -18,6 +18,8 @@
   font: 400 17px/1.3 var(--serif); letter-spacing: 0.005em; color: color-mix(in srgb, var(--tint) 62%, #fff); opacity: 0.86; text-shadow: 0 0 14px rgba(3, 5, 14, 0.95), 0 1px 3px rgba(3, 5, 14, 0.8); transition: opacity 0.6s, color 0.3s; }
 #world-names button.near { opacity: 1; color: #fff; }
 #world-names button.away { opacity: 0.4; }
+#world:not(.gazing) #world-names button.under { opacity: 0; }
+#world:not(.gazing) #world-names button.under:focus-visible { opacity: 1; }
 #world-names button.away:hover, #world-names button:focus-visible { opacity: 1; }
 .unlit #world-names { display: none; }
 
