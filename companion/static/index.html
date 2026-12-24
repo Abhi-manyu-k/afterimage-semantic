@@ -1,398 +1,445 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Afterimage</title>
-  <meta name="description" content="Afterimage Companion — a quiet, local-first writing space for multi-form manuscripts." />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <meta name="description" content="Afterimage Companion: a private place to write every morning." />
+  <link rel="icon" href="data:," />
+  <link rel="preload" href="/static/fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/static/fonts/newsreader-latin-opsz-italic.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/static/app.css" />
+  <link rel="stylesheet" href="/static/book.css" />
 </head>
-<body>
-  <header id="top-bar" class="top-bar" role="banner">
-    <div class="top-group top-left">
-      <button id="btn-toggle-sidebar" class="icon-btn" type="button" title="Toggle Outline (⌘B)" aria-label="Toggle Outline" aria-expanded="true">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.25"/>
-          <line x1="6" y1="2.75" x2="6" y2="13.25" stroke="currentColor" stroke-width="1.25"/>
-        </svg>
-      </button>
-      <span class="brand-mark" aria-label="Afterimage">Afterimage</span>
-      <label class="sr-only" for="project-select">Project</label>
-      <select id="project-select" class="frameless-select" title="Switch project"></select>
-    </div>
+<body data-room="today" data-light="night">
+  <canvas id="sky" aria-hidden="true"></canvas>
 
-    <div class="top-group top-right">
-      <span id="save-status" class="save-status" aria-live="polite">Saved</span>
-      <button id="btn-focus-mode" class="quiet-btn" type="button" title="Focus Paper Mode (⌘.)">Focus</button>
-      <button id="btn-checkpoint" class="accent-btn" type="button" title="Save deliberate revision checkpoint (⌘⇧S)">Checkpoint</button>
-      <button id="btn-toggle-companion" class="quiet-btn btn-with-dot" type="button" aria-expanded="false" title="Toggle Companion (⌘\)">
-        <span id="companion-llm-dot" class="status-pill-dot off" aria-hidden="true"></span>
-        <span>Companion</span>
+  <header id="chrome">
+    <div class="pywebview-drag-region" id="drag"></div>
+    <nav id="rooms" aria-label="Rooms">
+      <a href="#today" data-room="today">Today</a>
+      <a href="#mornings" data-room="mornings">Mornings</a>
+      <a href="#book" data-room="book">Book</a>
+    </nav>
+    <div id="tools">
+      <button id="btn-companion" class="icon" type="button" aria-expanded="false" aria-label="Companion">
+        <svg viewBox="0 0 22 22" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8.6" cy="11" r="5.4"/><circle class="ghost" cx="13.4" cy="11" r="5.4"/></svg>
       </button>
-      <div class="dropdown-wrap">
-        <button id="btn-more-menu" class="icon-btn" type="button" aria-expanded="false" aria-label="More options" title="More options">···</button>
-        <div id="more-menu" class="dropdown-menu hidden" role="menu">
-          <div class="menu-section-label">View</div>
-          <div class="menu-seg-row" role="group" aria-label="Mode">
-            <button id="mode-edit" class="seg-btn active" type="button">Write</button>
-            <button id="mode-read" class="seg-btn" type="button">Read Book</button>
-          </div>
-          <div class="menu-section-label">Order</div>
-          <div class="menu-seg-row" role="group" aria-label="Order">
-            <button id="order-reader" class="seg-btn active" type="button">Reader Order</button>
-            <button id="order-chronology" class="seg-btn" type="button">Chronology</button>
-          </div>
-          <div class="menu-sep"></div>
-          <button id="btn-toggle-theme" type="button" role="menuitem">Switch to Night Ink</button>
-          <button id="btn-new-project" type="button" role="menuitem">New blank project…</button>
-          <button id="btn-undo" type="button" role="menuitem">Undo last action</button>
-          <div class="menu-sep"></div>
-          <div class="menu-section-label">Current Piece</div>
-          <button id="btn-spellcheck-toggle" type="button" role="menuitem" title="Toggle browser spellcheck (off preserves intentional typos)">Spellcheck: Off</button>
-          <button id="btn-revisions" type="button" role="menuitem">Revision history…</button>
-          <button id="btn-delete-piece" class="danger-text" type="button" role="menuitem">Delete piece</button>
-          <div class="menu-sep"></div>
-          <div class="menu-section-label">Export &amp; Import</div>
-          <button id="btn-export-md-reader" type="button" role="menuitem">Export Markdown (Reader order)</button>
-          <button id="btn-export-md-chron" type="button" role="menuitem">Export Markdown (Chronology)</button>
-          <button id="btn-export-json" type="button" role="menuitem">Export Lossless JSON</button>
-          <button id="btn-import-json" type="button" role="menuitem">Import Lossless JSON…</button>
-        </div>
-      </div>
+      <button id="btn-palette" class="icon" type="button" aria-label="Find anything">
+        <svg viewBox="0 0 22 22" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="10" cy="10" r="4.9"/><path d="m13.7 13.7 3.6 3.6"/></svg>
+      </button>
+      <button id="btn-settings" class="icon" type="button" aria-label="Settings">
+        <svg viewBox="0 0 22 22" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M4 7.5h7M15.5 7.5H18M4 14.5h2.5M11 14.5h7"/><circle cx="13.2" cy="7.5" r="2.1"/><circle cx="8.8" cy="14.5" r="2.1"/></svg>
+      </button>
     </div>
   </header>
 
-  <input id="import-file-input" type="file" accept="application/json,.json" class="hidden" />
-
-  <main id="workspace" class="workspace companion-hidden">
-    <!-- Left narrow reorderable manuscript column -->
-    <aside id="manuscript-column" class="manuscript-column" aria-label="Manuscript outline">
-      <div class="col-header">
-        <h2 id="outline-heading" class="col-title">Manuscript</h2>
-        <div class="col-actions">
-          <button id="btn-add-chapter" class="micro-btn" type="button" title="Add chapter">+ Ch</button>
-          <button id="btn-add-piece" class="micro-btn" type="button" title="Add piece to active chapter">+ Piece</button>
-        </div>
+  <main>
+    <section id="today" class="room" aria-label="Today">
+      <div id="page-scroll">
+        <article id="page">
+          <header>
+            <h1 id="page-date"></h1>
+            <button id="page-back" class="quiet hidden" type="button">Back to today</button>
+          </header>
+          <div id="afterimage">
+            <p id="afterimage-line" dir="auto"></p>
+            <div id="afterimage-foot">
+              <button id="afterimage-source" type="button"></button>
+              <span class="afterimage-more">
+                <button id="afterimage-another" type="button">Another line</button>
+                <button id="afterimage-ask" type="button">Ask me something</button>
+              </span>
+            </div>
+          </div>
+          <div><textarea id="page-text" class="page-text" placeholder="Start anywhere." aria-label="Your page" spellcheck="false" autocomplete="off" rows="1"></textarea></div>
+        </article>
       </div>
 
+      <div id="select-bar" class="hidden" role="toolbar" aria-label="Selected text">
+        <button id="select-keep" type="button">Keep this line</button>
+        <button id="select-ask" type="button">Ask about it</button>
+        <button id="select-book" type="button">Copy to book</button>
+      </div>
+
+      <footer id="page-foot">
+        <span id="page-count"></span>
+        <span id="page-state" role="status"></span>
+        <button id="page-done" class="hidden" type="button">Finish the page <kbd data-keys="⌘↩"></kbd></button>
+      </footer>
+
+      <aside id="margin" aria-label="Companion">
+        <button id="margin-close" class="icon" type="button" aria-label="Close companion">
+          <svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg>
+        </button>
+        <div id="margin-talk"></div>
+      </aside>
+
+      <div id="postcard" class="hidden" role="dialog" aria-label="Your morning">
+        <p id="postcard-date"></p>
+        <blockquote id="postcard-line" dir="auto"></blockquote>
+        <div class="postcard-line-tools">
+          <button id="postcard-keep" type="button">Keep this line</button>
+          <button id="postcard-another" type="button">Another line</button>
+        </div>
+        <button id="postcard-echo" class="hidden" type="button">
+          <span id="postcard-echo-label"></span>
+          <span id="postcard-echo-line" dir="auto"></span>
+        </button>
+        <div class="postcard-actions">
+          <span id="postcard-words"></span>
+          <button id="postcard-return" class="button" type="button">Back to the page</button>
+          <button id="postcard-mornings" class="button" type="button">See your mornings</button>
+          <button id="postcard-save" class="button primary" type="button">Save as a picture</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="mornings" class="room" aria-label="Mornings">
+      <div class="mornings-in">
+        <header>
+          <div><h1>Mornings</h1><p id="mornings-count"></p></div>
+          <div class="mornings-tools">
+            <input id="mornings-search" type="search" placeholder="Search your pages" aria-label="Search your pages" />
+            <button id="mornings-export" class="button" type="button">Export</button>
+          </div>
+        </header>
+        <div id="mornings-reading"><p id="mornings-date"></p><p id="mornings-line" dir="auto"></p></div>
+        <div id="mornings-year"></div>
+        <div id="mornings-found" class="hidden"></div>
+      </div>
+    </section>
+
+    <section id="book" class="room" aria-label="Book">
+  <div id="top-bar" class="top-bar pywebview-drag-region">
+    <div class="top-group">
+      <button id="btn-toggle-sidebar" class="icon" type="button" aria-label="Show or hide chapters" aria-expanded="true">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2.5" y="3.5" width="13" height="11" rx="2.2"/><path d="M7 3.7v10.6"/></svg>
+      </button>
+      <select id="project-select" class="frameless-select" aria-label="Open book"></select>
+    </div>
+    <div class="top-group top-right">
+      <span id="save-status" class="save-status" role="status"></span>
+      <button id="btn-focus-mode" class="quiet-btn" type="button">Focus</button>
+      <button id="btn-checkpoint" class="quiet-btn" type="button">Save version</button>
+      <div class="dropdown-wrap">
+        <button id="btn-more-menu" class="icon" type="button" aria-expanded="false" aria-label="More">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><circle cx="4" cy="9" r="1.3"/><circle cx="9" cy="9" r="1.3"/><circle cx="14" cy="9" r="1.3"/></svg>
+        </button>
+        <div id="more-menu" class="dropdown-menu hidden">
+          <div class="menu-seg-row" role="group" aria-label="View">
+            <button id="mode-edit" class="seg-btn active" type="button">Write</button>
+            <button id="mode-read" class="seg-btn" type="button">Read through</button>
+          </div>
+          <div class="menu-seg-row" role="group" aria-label="Order">
+            <button id="order-reader" class="seg-btn active" type="button">Book order</button>
+            <button id="order-chronology" class="seg-btn" type="button">Time order</button>
+          </div>
+          <div class="menu-sep"></div>
+          <button id="btn-revisions" type="button">Earlier versions…</button>
+          <button id="btn-spellcheck-toggle" type="button">Turn spellcheck on</button>
+          <button id="btn-undo" type="button">Undo last change</button>
+          <button id="btn-delete-piece" type="button">Move piece to drawer</button>
+          <div class="menu-sep"></div>
+          <button id="btn-new-project" type="button">New book…</button>
+          <button id="btn-export-md-reader" type="button">Export in book order</button>
+          <button id="btn-export-md-chron" type="button">Export in time order</button>
+          <button id="btn-export-json" type="button">Export a full copy</button>
+          <button id="btn-import-json" type="button">Import a full copy…</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <input id="import-file-input" type="file" accept="application/json,.json" class="hidden" />
+
+  <div id="workspace" class="workspace companion-hidden">
+    <aside id="manuscript-column" class="manuscript-column" aria-label="Chapters">
+      <div class="col-header">
+        <h2 id="outline-heading" class="col-title">Manuscript</h2>
+      </div>
       <div id="outline-reader-view" class="outline-scroll"></div>
       <div id="outline-chronology-view" class="outline-scroll hidden"></div>
-
+      <div class="col-actions">
+        <button id="btn-add-piece" class="quiet-btn" type="button">New piece</button>
+        <button id="btn-add-chapter" class="quiet-btn" type="button">New chapter</button>
+      </div>
       <details id="drawers-section" class="drawers-section">
-        <summary class="drawer-summary">Notes, Research &amp; Archive</summary>
+        <summary class="drawer-summary">Drawer</summary>
         <div id="drawers-content" class="drawers-content"></div>
       </details>
     </aside>
 
-    <!-- Center serene writing surface -->
-    <section id="editor-pane" class="editor-pane" aria-label="Writing surface">
-      <!-- Blank project welcome state -->
+    <div id="editor-pane" class="editor-pane">
       <div id="empty-state" class="empty-state hidden">
-        <h1>A quiet page.</h1>
-        <p class="empty-sub">This project starts blank. Begin a chapter whenever you are ready.</p>
-        <button id="btn-start-chapter" class="accent-btn" type="button">Start Chapter 1</button>
+        <h1>A book begins with one page.</h1>
+        <p class="empty-sub">Start here, or select a passage on any morning page and copy it over.</p>
+        <button id="btn-start-chapter" class="button primary" type="button">Start chapter one</button>
       </div>
 
-      <!-- Active piece editor -->
       <article id="piece-editor-wrap" class="piece-editor-wrap hidden">
         <div class="editor-top-meta">
           <div class="chapter-crumb">
             <span id="active-chapter-label"></span>
-            <span class="crumb-sep">·</span>
-            <select id="piece-form-select" class="inline-select" aria-label="Piece form">
+            <select id="piece-form-select" class="inline-select" aria-label="Kind of piece">
               <option value="prose">Prose</option>
               <option value="letter">Letter</option>
               <option value="email">Email</option>
               <option value="playlist">Playlist</option>
               <option value="note">Note</option>
             </select>
-            <span class="crumb-sep">·</span>
-            <select id="piece-layer-select" class="inline-select" aria-label="Epistemic layer">
-              <option value="manuscript">Manuscript</option>
-              <option value="author_intention">Author intention</option>
+            <select id="piece-layer-select" class="inline-select" aria-label="Where this belongs">
+              <option value="manuscript">In the book</option>
+              <option value="author_intention">Intention</option>
               <option value="real_world_research">Research</option>
-              <option value="rejected_draft">Rejected draft</option>
+              <option value="rejected_draft">Set aside</option>
             </select>
           </div>
           <button id="btn-toggle-meta" class="meta-details-btn" type="button">Details</button>
         </div>
-
-        <input id="piece-title" class="title-input" type="text" placeholder="Untitled" dir="auto" autocomplete="off" />
-
-        <div id="meta-summary-bar" class="meta-summary-bar">
-          <span id="meta-summary-text">All metadata optional — unknowns stay unknown.</span>
-        </div>
-
+        <input id="piece-title" class="title-input" type="text" placeholder="Untitled" aria-label="Title" dir="auto" autocomplete="off" />
+        <div id="meta-summary-bar" class="meta-summary-bar"><span id="meta-summary-text"></span></div>
         <div id="meta-drawer" class="meta-drawer hidden">
           <div class="meta-grid">
-            <label>Displayed sender<input id="m-displayed-sender" type="text" placeholder="unknown" dir="auto" autocomplete="off" /></label>
-            <label>Sender certainty
-              <select id="m-sender-certainty">
-                <option value="unknown">Unknown</option>
-                <option value="attributed_in_text">Attributed in text</option>
-                <option value="independently_corroborated">Independently corroborated</option>
-                <option value="contested">Contested</option>
-                <option value="deliberately_unknown">Deliberately unknown</option>
-              </select>
-            </label>
-            <label>Addressee<input id="m-addressee" type="text" placeholder="unknown" dir="auto" autocomplete="off" /></label>
-            <label>Viewpoint<input id="m-viewpoint" type="text" placeholder="unknown" dir="auto" autocomplete="off" /></label>
-            <label>City / Place<input id="m-city" type="text" placeholder="unspecified" dir="auto" autocomplete="off" /></label>
-            <label>Delivery status
-              <select id="m-delivery-status">
-                <option value="unknown">Unknown</option>
-                <option value="delivered">Delivered</option>
-                <option value="sent_unconfirmed">Sent (unconfirmed)</option>
-                <option value="unsent_draft">Unsent draft</option>
-                <option value="private_only">Private only</option>
-                <option value="delayed">Delayed</option>
-                <option value="lost">Lost</option>
-                <option value="shared_playlist">Shared playlist</option>
-              </select>
-            </label>
-            <label>Subject<input id="m-subject" type="text" placeholder="optional" dir="auto" autocomplete="off" /></label>
-            <label>Thread ID<input id="m-thread-id" type="text" placeholder="optional" autocomplete="off" /></label>
-            <label>Reply to (piece ID)<input id="m-reply-to" type="text" placeholder="optional" autocomplete="off" /></label>
-            <label>Disclosure route<input id="m-disclosure-route" type="text" placeholder="who learned of this &amp; how" dir="auto" autocomplete="off" /></label>
-            <label>Event time label<input id="m-event-label" type="text" placeholder="e.g. monsoon, years earlier" dir="auto" autocomplete="off" /></label>
-            <label>Event sort key (optional #)<input id="m-event-key" type="number" step="0.01" placeholder="leave blank if unsure" /></label>
-            <label>Written time label<input id="m-written-label" type="text" placeholder="optional" dir="auto" autocomplete="off" /></label>
-            <label>Written sort key (optional #)<input id="m-written-key" type="number" step="0.01" placeholder="leave blank if unsure" /></label>
-            <label>Received time label<input id="m-received-label" type="text" placeholder="optional" dir="auto" autocomplete="off" /></label>
-            <label>Received sort key (optional #)<input id="m-received-key" type="number" step="0.01" placeholder="leave blank if unsure" /></label>
-            <label>Chronology certainty
-              <select id="m-chronology-uncertainty">
-                <option value="unknown">Unknown</option>
-                <option value="exact">Exact</option>
-                <option value="approximate">Approximate</option>
-                <option value="relative_only">Relative only</option>
-              </select>
-            </label>
-            <label>Place / Time mode
-              <select id="m-place-time-mode">
-                <option value="unspecified">Unspecified</option>
-                <option value="remembered_past">Remembered past</option>
-                <option value="present_lived">Present lived</option>
-                <option value="historical_claim_needs_source">Historical claim (needs source)</option>
-              </select>
-            </label>
-            <label class="span-2">Independent authorship evidence (separate from displayed sender)
-              <input id="m-authorship-evidence" type="text" placeholder="Leave blank if no independent proof exists" dir="auto" autocomplete="off" />
-            </label>
-            <label class="span-2">Historical source note (dated citation, never guessed)
-              <input id="m-historical-source" type="text" placeholder="optional" dir="auto" autocomplete="off" />
-            </label>
-            <label class="span-2">Intentional error / contradiction note
-              <input id="m-intentional-error" type="text" placeholder="optional — protects deliberate errors from continuity flags" dir="auto" autocomplete="off" />
-            </label>
-            <label class="span-2">Chronology note
-              <input id="m-chronology-note" type="text" placeholder="optional" dir="auto" autocomplete="off" />
-            </label>
+            <label>From<input id="m-displayed-sender" type="text" dir="auto" autocomplete="off" /></label>
+            <label>To<input id="m-addressee" type="text" dir="auto" autocomplete="off" /></label>
+            <label>Whose view<input id="m-viewpoint" type="text" dir="auto" autocomplete="off" /></label>
+            <label>Place<input id="m-city" type="text" dir="auto" autocomplete="off" /></label>
+            <label>When it was written<input id="m-written-label" type="text" placeholder="the week of the storm" dir="auto" autocomplete="off" /></label>
+            <label>Did it arrive?<select id="m-delivery-status">
+            <option value="unknown">Unknown</option>
+            <option value="delivered">Delivered</option>
+            <option value="sent_unconfirmed">Sent (unconfirmed)</option>
+            <option value="unsent_draft">Unsent draft</option>
+            <option value="private_only">Private only</option>
+            <option value="delayed">Delayed</option>
+            <option value="lost">Lost</option>
+            <option value="shared_playlist">Shared playlist</option>
+            </select></label>
           </div>
+          <details class="meta-more">
+            <summary>Timeline, evidence and threads</summary>
+            <div class="meta-grid">
+              <label>Subject<input id="m-subject" type="text" dir="auto" autocomplete="off" /></label>
+              <label>Thread<input id="m-thread-id" type="text" autocomplete="off" /></label>
+              <label>Reply to (piece ID)<input id="m-reply-to" type="text" autocomplete="off" /></label>
+              <label>Who learned of this, and how<input id="m-disclosure-route" type="text" dir="auto" autocomplete="off" /></label>
+              <label>When it happened<input id="m-event-label" type="text" placeholder="years earlier" dir="auto" autocomplete="off" /></label>
+              <label>Happened, as a number for sorting<input id="m-event-key" type="number" step="0.01" /></label>
+              <label>When it was received<input id="m-received-label" type="text" dir="auto" autocomplete="off" /></label>
+              <label>Received, as a number for sorting<input id="m-received-key" type="number" step="0.01" /></label>
+              <label>Written, as a number for sorting<input id="m-written-key" type="number" step="0.01" /></label>
+              <label>How sure are the dates?<select id="m-chronology-uncertainty">
+            <option value="unknown">Unknown</option>
+            <option value="exact">Exact</option>
+            <option value="approximate">Approximate</option>
+            <option value="relative_only">Relative only</option>
+            </select></label>
+              <label>How sure is the sender?<select id="m-sender-certainty">
+            <option value="unknown">Unknown</option>
+            <option value="attributed_in_text">Attributed in text</option>
+            <option value="independently_corroborated">Independently corroborated</option>
+            <option value="contested">Contested</option>
+            <option value="deliberately_unknown">Deliberately unknown</option>
+            </select></label>
+              <label>Memory or present?<select id="m-place-time-mode">
+            <option value="unspecified">Unspecified</option>
+            <option value="remembered_past">Remembered past</option>
+            <option value="present_lived">Present lived</option>
+            <option value="historical_claim_needs_source">Historical claim (needs source)</option>
+            </select></label>
+              <label class="span-2">Independent proof of who wrote it<input id="m-authorship-evidence" type="text" dir="auto" autocomplete="off" /></label>
+              <label class="span-2">Historical source<input id="m-historical-source" type="text" dir="auto" autocomplete="off" /></label>
+              <label class="span-2">Mistake made on purpose<input id="m-intentional-error" type="text" placeholder="keeps it from being flagged" dir="auto" autocomplete="off" /></label>
+              <label class="span-2">Note about the timeline<input id="m-chronology-note" type="text" dir="auto" autocomplete="off" /></label>
+            </div>
+          </details>
         </div>
 
-        <!-- Playlist Editor (visible when form === 'playlist') -->
         <div id="playlist-editor" class="playlist-editor hidden">
           <div class="playlist-bar">
             <span id="playlist-version-badge" class="pill-subtle">Version 1</span>
-            <label class="inline-label">Recipient heard version
-              <input id="playlist-heard-version" type="number" min="1" step="1" placeholder="same" class="num-input" />
+            <label class="inline-label">They heard version
+              <input id="playlist-heard-version" type="number" min="1" step="1" class="num-input" />
             </label>
-            <button id="btn-add-track" class="micro-btn" type="button">+ Track</button>
-            <button id="btn-save-playlist" class="accent-btn btn-sm" type="button">Save Playlist Version</button>
+            <button id="btn-add-track" class="quiet-btn" type="button">Add track</button>
+            <button id="btn-save-playlist" class="accent-btn" type="button">Save playlist</button>
           </div>
           <div id="playlist-diff-banner" class="playlist-diff-banner hidden"></div>
           <div id="playlist-tracks-list" class="playlist-tracks-list"></div>
-          <label class="playlist-note-label" for="piece-body">Playlist framing note (optional)</label>
+          <label class="playlist-note-label" for="piece-body">A note to go with it</label>
         </div>
 
-        <!-- Main writing surface -->
-        <textarea
-          id="piece-body"
-          class="piece-body"
-          placeholder="Write here. Incomplete sentences, mixed scripts, and silence are welcome."
-          dir="auto"
-          spellcheck="false"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="off"
-        ></textarea>
-
-        <!-- Citation jump highlight strip -->
         <div id="citation-focus-strip" class="citation-focus-strip hidden" role="status">
           <div class="cfs-header">
-            <span id="cfs-label">Cited excerpt</span>
-            <button id="btn-close-cfs" class="link-btn" type="button">Dismiss</button>
+            <span id="cfs-label">Quoted passage</span>
+            <button id="btn-close-cfs" class="link-btn" type="button">Close</button>
           </div>
           <blockquote id="cfs-excerpt" dir="auto"></blockquote>
         </div>
 
+        <div><textarea id="piece-body" class="piece-body" placeholder="Write here." aria-label="Text" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea></div>
+
         <div class="editor-footer">
-          <span id="editor-word-count">0 words</span>
+          <span id="editor-word-count"></span>
           <span id="editor-scripts"></span>
         </div>
       </article>
 
-      <!-- Continuous Book Reading Mode -->
       <div id="book-reader-view" class="book-reader-view hidden"></div>
-    </section>
+    </div>
 
-    <!-- Hideable right companion slide-over drawer -->
-    <aside id="companion-panel" class="companion-panel" aria-label="Editorial companion">
-      <button id="engine-status-bar" class="engine-status-bar" type="button" title="Click to configure Local Companion Model">
-        Checking local engines…
-      </button>
+    <aside id="companion-panel" class="companion-panel" aria-label="Companion">
+      <div class="companion-tabs" role="tablist" aria-label="Companion">
+        <button class="comp-tab active" type="button" role="tab" aria-selected="true" data-tab="talk">Talk</button>
+        <button class="comp-tab" type="button" role="tab" aria-selected="false" data-tab="perspective">Read as</button>
+        <button class="comp-tab" type="button" role="tab" aria-selected="false" data-tab="surprise">Surprise</button>
+        <button class="comp-tab" type="button" role="tab" aria-selected="false" data-tab="both-ways">Two ways</button>
+        <button class="comp-tab" type="button" role="tab" aria-selected="false" data-tab="learning">Voice</button>
+      </div>
 
-      <nav class="companion-tabs" role="tablist" aria-label="Companion views">
-        <button id="tab-btn-perspective" class="comp-tab active" type="button" role="tab" data-tab="perspective">Read As</button>
-        <button id="tab-btn-surprise" class="comp-tab" type="button" role="tab" data-tab="surprise">Surprise</button>
-        <button id="tab-btn-both-ways" class="comp-tab" type="button" role="tab" data-tab="both-ways">Both Ways</button>
-        <button id="tab-btn-learning" class="comp-tab" type="button" role="tab" data-tab="learning">Learning</button>
-      </nav>
+      <section id="tab-talk" class="comp-body" role="tabpanel"></section>
 
-      <!-- Read As tab -->
-      <section id="tab-perspective" class="comp-body" role="tabpanel">
+      <section id="tab-perspective" class="comp-body hidden" role="tabpanel">
+        <p class="comp-lead">See this moment as one character does: what they could know, suspect, or never be told.</p>
         <div class="comp-controls">
-          <label for="perspective-input">Perspective</label>
           <div class="row-inline">
-            <input id="perspective-input" type="text" list="correspondent-list" placeholder="Character name" autocomplete="off" />
+            <input id="perspective-input" type="text" list="correspondent-list" placeholder="Character" aria-label="Character" autocomplete="off" />
             <datalist id="correspondent-list"></datalist>
-            <button id="btn-run-perspective" class="accent-btn btn-sm" type="button">Read As</button>
+            <button id="btn-run-perspective" class="accent-btn" type="button">Read as them</button>
           </div>
-          <label class="checkbox-line">
-            <input id="perspective-reader-order" type="checkbox" checked />
-            Hide future chapters in reading order
-          </label>
+          <label class="checkbox-line"><input id="perspective-reader-order" type="checkbox" checked /> Leave out later chapters</label>
         </div>
-        <div id="perspective-results" class="comp-results">
-          <p class="hint-text">Choose a correspondent to see what they could know, may suspect, what the reader knows, and what remains private.</p>
-        </div>
+        <div id="perspective-results" class="comp-results"></div>
         <div class="reply-box">
-          <label for="reply-guidance">Optional reply direction</label>
-          <input id="reply-guidance" type="text" placeholder="e.g. brief, deflect gently" autocomplete="off" />
-          <button id="btn-draft-reply" class="quiet-btn full-width" type="button">Draft possible reply (kept outside manuscript)</button>
+          <label for="reply-guidance">What might they write back?</label>
+          <input id="reply-guidance" class="panel-input" type="text" placeholder="brief, deflecting" autocomplete="off" />
+          <button id="btn-draft-reply" class="quiet-btn" type="button">Sketch a reply</button>
           <div id="reply-draft-stage" class="reply-draft-stage hidden"></div>
         </div>
       </section>
 
-      <!-- Surprise tab -->
       <section id="tab-surprise" class="comp-body hidden" role="tabpanel">
+        <p class="comp-lead">Find one thread between this piece and a distant one that you may not have noticed.</p>
         <div class="comp-controls">
           <div class="row-inline">
-            <select id="surprise-method" class="quiet-select flex-1" aria-label="Retrieval method">
-              <option value="structural_narrative">Structural narrative</option>
-              <option value="similarity_baseline">Similarity baseline</option>
+            <button id="btn-run-surprise" class="accent-btn" type="button">Surprise me</button>
+            <select id="surprise-method" class="quiet-select flex-1" aria-label="How to look">
+              <option value="structural_narrative">By pattern</option>
+              <option value="similarity_baseline">By similar words</option>
             </select>
-            <button id="btn-run-surprise" class="accent-btn btn-sm" type="button">Surprise me</button>
           </div>
-          <button id="btn-blind-compare" class="quiet-btn full-width" type="button">Compare two methods blindly (A / B)</button>
+          <button id="btn-blind-compare" class="link-btn" type="button">Try both, unlabelled</button>
         </div>
-        <div id="surprise-results" class="comp-results">
-          <p class="hint-text">Request one grounded connection across distant pieces — with exact clickable excerpts and one option to try.</p>
-        </div>
+        <div id="surprise-results" class="comp-results"></div>
         <div id="pinned-connections-wrap" class="pinned-wrap hidden">
-          <h3 class="mini-heading">Pinned possibilities</h3>
+          <h3 class="mini-heading">Pinned</h3>
           <div id="pinned-connections-list"></div>
         </div>
       </section>
 
-      <!-- Both Ways tab -->
       <section id="tab-both-ways" class="comp-body hidden" role="tabpanel">
-        <div class="comp-controls">
-          <button id="btn-run-both-ways" class="accent-btn full-width" type="button">Can this still be read both ways?</button>
-          <p class="hint-text">On-demand only. Distinguishes what a document displays from what independent evidence proves. Never assigns existence probabilities.</p>
-        </div>
+        <p class="comp-lead">Did someone else write this, or did the narrator write it to themselves? Check whether both readings still hold.</p>
+        <div class="comp-controls"><button id="btn-run-both-ways" class="accent-btn" type="button">Check both readings</button></div>
         <div id="both-ways-results" class="comp-results"></div>
       </section>
 
-      <!-- Learning & Local Companion Model tab -->
       <section id="tab-learning" class="comp-body hidden" role="tabpanel">
-        <div id="local-model-card" class="card-soft model-card">
-          <h3 class="card-title">Local Companion Model</h3>
-          <label class="checkbox-line strong-label">
-            <input id="toggle-llm-enabled" type="checkbox" />
-            Use local LLM for replies &amp; editorial notes
-          </label>
-          <p id="llm-status-line" class="hint-text">Checking loopback server…</p>
-          <label class="compare-label" for="llm-endpoint-input">Loopback endpoint</label>
-          <input id="llm-endpoint-input" class="panel-input" type="text" value="http://127.0.0.1:1234/v1" autocomplete="off" spellcheck="false" />
-          <label class="compare-label" for="llm-model-select">Loaded model</label>
-          <select id="llm-model-select" class="panel-select">
-            <option value="">(Auto / first loaded)</option>
-          </select>
-          <label class="compare-label" for="llm-model-input">Or model ID override</label>
-          <input id="llm-model-input" class="panel-input" type="text" placeholder="optional model identifier" autocomplete="off" spellcheck="false" />
-          <button id="btn-test-llm" class="quiet-btn btn-sm full-width" type="button">Test &amp; Save</button>
-          <p class="model-tip">LM Studio: run <code>lms server start --port 1234</code>. Offline search stays independent.</p>
-        </div>
-
+        <p class="comp-lead">What your own revisions say about how you like to sound. Confirm it, narrow it, or erase it.</p>
         <div class="comp-controls">
-          <label class="checkbox-line strong-label">
-            <input id="toggle-personalization" type="checkbox" checked />
-            Use learned preferences when ranking
-          </label>
-          <p id="learning-counts" class="hint-text">Loading revision state…</p>
+          <label class="checkbox-line"><input id="toggle-personalization" type="checkbox" checked /> Use this when suggesting</label>
+          <p id="learning-counts" class="hint-text"></p>
         </div>
         <div id="pending-inference-card" class="pending-inference hidden"></div>
-        <div id="compare-wordings-box" class="card-soft compare-box">
-          <h3 class="card-title">Test learned voice on two wordings</h3>
-          <p id="compare-scope-label" class="hint-text">Select a piece to test against its scope.</p>
-          <label class="compare-label" for="compare-wording-a">Wording A</label>
-          <textarea id="compare-wording-a" class="compare-textarea" rows="3" dir="auto" spellcheck="false" placeholder="Paste first raw wording (no labels needed)"></textarea>
-          <label class="compare-label" for="compare-wording-b">Wording B</label>
-          <textarea id="compare-wording-b" class="compare-textarea" rows="3" dir="auto" spellcheck="false" placeholder="Paste second raw wording (no labels needed)"></textarea>
-          <button id="btn-compare-wordings" class="accent-btn btn-sm full-width" type="button">Compare wordings</button>
-          <div id="compare-wordings-result" class="compare-result hidden"></div>
-        </div>
         <div id="preference-rules-list" class="comp-results"></div>
+        <details id="compare-wordings-box" class="compare-box">
+          <summary>Which wording sounds more like me?</summary>
+          <p id="compare-scope-label" class="hint-text"></p>
+          <textarea id="compare-wording-a" class="compare-textarea" rows="3" dir="auto" spellcheck="false" placeholder="One wording" aria-label="One wording"></textarea>
+          <textarea id="compare-wording-b" class="compare-textarea" rows="3" dir="auto" spellcheck="false" placeholder="Another wording" aria-label="Another wording"></textarea>
+          <button id="btn-compare-wordings" class="quiet-btn" type="button">Compare</button>
+          <div id="compare-wordings-result" class="compare-result hidden"></div>
+        </details>
       </section>
     </aside>
+  </div>
+
+  <button id="btn-exit-focus" class="exit-focus-pill hidden" type="button">Leave focus <kbd>Esc</kbd></button>
+
+  <div id="side-by-side-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Side by side">
+    <div class="modal-card modal-wide">
+      <div class="modal-head"><h3>Side by side</h3><button id="btn-close-sbs" class="quiet-btn" type="button">Close</button></div>
+      <div class="modal-body">
+        <p id="sbs-rationale" class="hint-text"></p>
+        <div class="sbs-grid">
+          <div class="sbs-col"><h4>As it is</h4><pre id="sbs-before" class="sbs-pre" dir="auto"></pre></div>
+          <div class="sbs-col"><h4>As it could be (edit freely)</h4><textarea id="sbs-after" class="sbs-textarea" dir="auto" spellcheck="false" aria-label="Proposed wording"></textarea></div>
+        </div>
+        <div class="sbs-actions">
+          <button id="btn-sbs-dismiss" class="quiet-btn" type="button">Keep it as it is</button>
+          <button id="btn-sbs-apply" class="accent-btn" type="button">Use this wording</button>
+        </div>
+      </div>
+    </div>
+  </div>
+    </section>
   </main>
 
-  <!-- Floating exit pill for Focus mode -->
-  <button id="btn-exit-focus" class="exit-focus-pill hidden" type="button" title="Exit Focus Mode (Esc)">Exit Focus · Esc</button>
-
-  <!-- Revision History Drawer -->
-  <div id="revisions-drawer" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Revision history">
+  <div id="revisions-drawer" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Earlier versions">
     <div class="modal-card">
-      <div class="modal-head">
-        <h3>Revision History</h3>
-        <button id="btn-close-revisions" class="quiet-btn" type="button">Close</button>
-      </div>
+      <div class="modal-head"><h3>Earlier versions</h3><button id="btn-close-revisions" class="quiet-btn" type="button">Close</button></div>
       <div id="revisions-list" class="modal-body"></div>
     </div>
   </div>
 
-  <!-- Side-by-side Tryout Modal -->
-  <div id="side-by-side-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Try proposed revision side by side">
-    <div class="modal-card modal-wide">
-      <div class="modal-head">
-        <h3>Try Side by Side</h3>
-        <button id="btn-close-sbs" class="quiet-btn" type="button">Close</button>
-      </div>
-      <div class="modal-body">
-        <p id="sbs-rationale" class="hint-text"></p>
-        <div class="sbs-grid">
-          <div class="sbs-col">
-            <h4>Current passage</h4>
-            <pre id="sbs-before" class="sbs-pre" dir="auto"></pre>
-          </div>
-          <div class="sbs-col">
-            <h4>Proposed revision (editable before applying)</h4>
-            <textarea id="sbs-after" class="sbs-textarea" dir="auto" spellcheck="false"></textarea>
-          </div>
-        </div>
-        <div class="sbs-actions">
-          <button id="btn-sbs-dismiss" class="quiet-btn" type="button">Keep current</button>
-          <button id="btn-sbs-apply" class="accent-btn" type="button">Apply to manuscript</button>
-        </div>
-      </div>
-    </div>
-  </div>
+  <dialog id="palette" aria-label="Find anything">
+    <input id="palette-input" type="text" placeholder="Go somewhere, or find words you wrote" aria-label="Find anything" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="palette-list" />
+    <div id="palette-list" role="listbox"></div>
+  </dialog>
 
-  <!-- Lightweight Checkpoint / Toast Notice -->
-  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <dialog id="settings" aria-label="Settings">
+    <form method="dialog"><h2>Settings</h2><button class="icon" aria-label="Close settings"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></form>
+    <section>
+      <h3>Companion</h3>
+      <p id="model-status" role="status"></p>
+      <div id="model-found"></div>
+      <div class="set-buttons">
+        <button id="model-look" class="button" type="button">Look for local models</button>
+        <button id="model-off" class="button hidden" type="button">Turn companion off</button>
+      </div>
+      <details>
+        <summary>Use another address</summary>
+        <form id="model-manual">
+          <input id="model-endpoint" type="url" placeholder="http://127.0.0.1:1234/v1" aria-label="Address on this Mac" autocomplete="off" spellcheck="false" />
+          <input id="model-name" type="text" placeholder="Model name (optional)" aria-label="Model name" autocomplete="off" spellcheck="false" />
+          <button class="button" type="submit">Connect</button>
+        </form>
+      </details>
+    </section>
+    <section>
+      <h3>Page</h3>
+      <div class="set-row"><span>Light</span><div class="choice" data-setting="light"><button type="button" value="sunrise">Rises as you write</button><button type="button" value="day">Always day</button><button type="button" value="night">Always night</button></div></div>
+      <div class="set-row"><span>Sunrise after</span><div class="choice" data-setting="goal"><button type="button" value="100">100</button><button type="button" value="250">250</button><button type="button" value="500">500</button><button type="button" value="750">750 words</button></div></div>
+      <div class="set-row"><span>Typeface</span><div class="choice" data-setting="face"><button type="button" value="serif">Newsreader</button><button type="button" value="sans">Sans</button><button type="button" value="mono">Typewriter</button></div></div>
+      <div class="set-row"><span>Text size</span><div class="choice" data-setting="size"><button type="button" value="18">Small</button><button type="button" value="21">Medium</button><button type="button" value="24">Large</button><button type="button" value="28">Largest</button></div></div>
+    </section>
+    <section>
+      <h3>Your writing</h3>
+      <p>Everything is kept on this Mac, with a safety copy made each day you open the app.</p>
+      <p><code id="data-dir"></code></p>
+      <div class="set-buttons"><button id="settings-export" class="button" type="button">Export all morning pages</button></div>
+    </section>
+  </dialog>
 
-  <script src="/static/app.js"></script>
+  <dialog id="ask-dialog">
+    <form method="dialog">
+      <label id="ask-title" for="ask-input"></label>
+      <input id="ask-input" type="text" dir="auto" autocomplete="off" />
+      <p id="ask-hint"></p>
+      <div class="set-buttons"><button id="ask-action" class="button primary" value="ok"></button><button class="button" value="" formnovalidate>Cancel</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="hidden" role="status"></div>
+  <script type="module" src="/static/js/main.js"></script>
 </body>
 </html>

@@ -1,3 +1,3 @@
 """Local-first writing companion for long-form epistolary and multi-form manuscripts."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

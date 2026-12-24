@@ -2,23 +2,25 @@
 
 from __future__ import annotations
 
-import json
 import resource
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .ambiguity import check_both_ways
-from .config import DEFAULT_PROJECT_NAME, get_data_dir, sanitize_project_name, validate_loopback_url
-from .db import CompanionDB, list_projects, utc_now
+from .config import DEFAULT_PROJECT_NAME, LOOPBACK_HOSTS, get_data_dir, sanitize_project_name, validate_loopback_url
+from .daily_api import add_daily_routes
+from .db import CompanionDB, list_projects
 from .embeddings import EmbeddingManager
 from .epistemic import analyze_perspective, draft_reply_in_voice, list_reply_drafts
 from .io_formats import export_lossless_json, export_readable_markdown, import_lossless_json
+from .journal import Journal
 from .learning import (
     apply_preference_action,
     compare_raw_wordings,
@@ -68,6 +70,8 @@ class AppContext:
 
     def __init__(self, data_dir: Path | str | None = None, project_name: str = DEFAULT_PROJECT_NAME):
         self.data_dir = get_data_dir(data_dir)
+        self.journal = Journal(self.data_dir)
+        self.journal.daily_backup()
         self.select_project(project_name)
 
     def select_project(self, project_name: str) -> None:
@@ -75,6 +79,7 @@ class AppContext:
         self.db = CompanionDB(project_name=safe, data_dir=self.data_dir)
         self.embeddings = EmbeddingManager(self.db)
         self.recompute = RecomputeEngine(self.db, self.embeddings)
+        self.share_model_settings()
         settings = self.db.get_settings()
         endpoint = settings.get("llm_endpoint") or "http://127.0.0.1:1234/v1"
         try:
@@ -82,6 +87,36 @@ class AppContext:
         except ValueError:
             endpoint = "http://127.0.0.1:1234/v1"
         self.llm = LocalLLMClient(endpoint=endpoint, model=settings.get("llm_model") or "")
+
+
+    def share_model_settings(self) -> None:
+        """The local model is connected once for the whole app; projects follow that choice."""
+        if self.journal.has_setting("llm_enabled"):
+            chosen = self.journal.settings()
+            for key in ("llm_enabled", "llm_endpoint", "llm_model"):
+                self.db.update_setting(key, chosen[key])
+
+    def connect_model(self, **values: Any) -> None:
+        """Change llm_enabled, llm_endpoint or llm_model everywhere. The endpoint must be loopback."""
+        if "llm_endpoint" in values:
+            values["llm_endpoint"] = validate_loopback_url(values["llm_endpoint"])
+        current = self.db.get_settings()
+        self.journal.update_settings(
+            {key: values.get(key, current[key]) for key in ("llm_enabled", "llm_endpoint", "llm_model")}
+        )
+        self.share_model_settings()
+        settings = self.journal.settings()
+        self.llm.set_endpoint(settings["llm_endpoint"], settings["llm_model"])
+
+    def active_llm(self) -> LocalLLMClient | None:
+        return self.llm if bool(self.db.get_settings().get("llm_enabled", False)) else None
+
+
+def _is_loopback(netloc: str) -> bool:
+    try:
+        return (urlsplit(f"//{netloc}").hostname or "") in LOOPBACK_HOSTS
+    except ValueError:
+        return False
 
 
 def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_PROJECT_NAME) -> FastAPI:
@@ -92,12 +127,26 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-    def active_llm() -> LocalLLMClient | None:
-        return ctx.llm if bool(ctx.db.get_settings().get("llm_enabled", False)) else None
+    active_llm = ctx.active_llm
+
+    @app.middleware("http")
+    async def only_this_app(request: Request, call_next: Any) -> Any:
+        """Other websites open in a browser must not be able to read or change the writing here."""
+        origin = request.headers.get("origin")
+        if not _is_loopback(request.headers.get("host", "")) or (
+            origin is not None and urlsplit(origin).netloc != request.headers.get("host")
+        ):
+            return JSONResponse({"detail": "This address only answers Afterimage itself."}, status_code=403)
+        response = await call_next(request)
+        if not request.url.path.startswith("/static/fonts/"):
+            response.headers.setdefault("Cache-Control", "no-cache" if request.url.path.startswith("/static/") else "no-store")
+        return response
 
     @app.get("/", include_in_schema=False)
     def serve_index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
+
+    add_daily_routes(app, ctx)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -407,18 +456,12 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
     def api_update_settings(req: LearningSettingsUpdate) -> dict[str, Any]:
         if req.personalization_enabled is not None:
             ctx.db.update_setting("personalization_enabled", req.personalization_enabled)
-        if req.llm_enabled is not None:
-            ctx.db.update_setting("llm_enabled", req.llm_enabled)
-        if req.llm_endpoint is not None:
+        changes = req.model_dump(include={"llm_enabled", "llm_endpoint", "llm_model"}, exclude_none=True)
+        if changes:
             try:
-                safe_url = validate_loopback_url(req.llm_endpoint)
+                ctx.connect_model(**changes)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-            ctx.db.update_setting("llm_endpoint", safe_url)
-            ctx.llm.set_endpoint(safe_url, req.llm_model if req.llm_model is not None else ctx.llm.preferred_model)
-        if req.llm_model is not None:
-            ctx.db.update_setting("llm_model", req.llm_model)
-            ctx.llm.set_endpoint(ctx.llm.endpoint, req.llm_model)
         settings = ctx.db.get_settings()
         llm_status = ctx.llm.probe_status(timeout=0.8)
         llm_status["server_available"] = bool(llm_status["available"])
@@ -489,6 +532,7 @@ def create_app(data_dir: Path | str | None = None, project_name: str = DEFAULT_P
             stats = import_lossless_json(ctx.db, req.payload, replace_existing=req.replace_existing)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        ctx.share_model_settings()
         ctx.recompute.recompute_all()
         recompute_preferences(ctx.db)
         return {**stats, "active_project": ctx.db.project_name}

@@ -106,6 +106,11 @@ class EmbeddingManager:
             self._neural_model = None
             self._neural_reason = f"Cached {self._model_name} not found offline ({exc.__class__.__name__}); using multilingual lexical fallback."
 
+    def encoder(self) -> Any:
+        """The cached offline sentence model, or None when only lexical matching is available."""
+        self._probe_neural()
+        return self._neural_model
+
     def status(self) -> dict[str, Any]:
         self._probe_neural()
         neural_ok = self._neural_model is not None

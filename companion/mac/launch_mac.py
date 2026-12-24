@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 
@@ -78,6 +79,84 @@ def _find_chromium_app() -> str | None:
     return None
 
 
+def _melt_title_bar(native: object) -> None:
+    """Let the page run up behind the traffic lights, and remember where the window was left."""
+    import AppKit  # type: ignore[import-not-found]
+
+    native.setStyleMask_(native.styleMask() | getattr(AppKit, "NSWindowStyleMaskFullSizeContentView", 1 << 15))
+    native.setTitlebarAppearsTransparent_(True)
+    native.setTitleVisibility_(getattr(AppKit, "NSWindowTitleHidden", 1))
+    # pywebview paints an opaque strip behind the title; clear it or it would cover the page.
+    content = native.contentView()
+    for view in content.superview().subviews():
+        if view is not content and view.respondsToSelector_("setBackgroundColor:"):
+            view.setBackgroundColor_(AppKit.NSColor.clearColor())
+    native.setFrameUsingName_("Afterimage")
+    native.setFrameAutosaveName_("Afterimage")
+
+
+class _Bridge:
+    """The only thing the page may tell the window: whether words are still on their way to disk."""
+
+    def __init__(self) -> None:
+        self._unsaved = False
+
+    def unsaved(self, value: bool) -> None:
+        self._unsaved = bool(value)
+
+
+def _open_native_window(webview: Any, url: str) -> None:
+    webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
+    bridge = _Bridge()
+    window = webview.create_window(
+        "Afterimage",
+        url,
+        js_api=bridge,
+        width=1260,
+        height=840,
+        min_size=(840, 560),
+        background_color="#10151F",
+        text_select=True,
+    )
+    melted = threading.Event()
+
+    def before_show() -> None:  # pywebview runs this one on the main thread, where Cocoa needs it.
+        try:
+            _melt_title_bar(window.native)
+            melted.set()
+        except Exception as exc:  # The ordinary title bar works too.
+            print(f"Keeping the standard title bar: {exc}", file=sys.stderr)
+
+    def loaded() -> None:
+        if melted.is_set():
+            window.run_js("document.documentElement.classList.add('native-mac')")
+
+    def save_then_close() -> None:
+        try:
+            window.run_js("window.afterimageLeave && void window.afterimageLeave()")
+            deadline = time.time() + 2.0
+            while bridge._unsaved and time.time() < deadline:
+                time.sleep(0.05)
+        finally:
+            window.destroy()
+
+    leaving = threading.Event()
+
+    def closing() -> bool:
+        # Quitting straight after the last word: let that word land first, then close.
+        if not bridge._unsaved or leaving.is_set():
+            return True
+        leaving.set()
+        threading.Thread(target=save_then_close, daemon=True).start()
+        return False
+
+    window.events.before_show += before_show
+    window.events.loaded += loaded
+    window.events.closing += closing
+    # Without this, pywebview wipes the page's storage, and with it any unsaved draft, on each launch.
+    webview.start(private_mode=False)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Launch Afterimage as a standalone local Mac writing app.")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Preferred loopback port (default: 8765).")
@@ -109,15 +188,7 @@ def main() -> None:
             webview = None
 
         if webview is not None:
-            webview.create_window(
-                "Afterimage",
-                url,
-                width=1260,
-                height=840,
-                min_size=(840, 560),
-                background_color="#FAF7F2",
-            )
-            webview.start()
+            _open_native_window(webview, url)
             return
 
         # 2. Fallback: chromeless standalone app window via installed Chromium browser.
@@ -133,7 +204,12 @@ def main() -> None:
         child: subprocess.Popen[bytes] | None = None
         if browser_bin:
             print(f"Afterimage v{__version__} listening on {url} (app window mode)")
-            child = subprocess.Popen([browser_bin, f"--app={url}", "--new-window"])
+            # Its own profile keeps this a separate process. Otherwise an already open browser takes
+            # the window over, this child exits at once, and the server would stop under the page.
+            child = subprocess.Popen([
+                browser_bin, f"--app={url}", "--new-window", "--no-first-run", "--no-default-browser-check",
+                f"--user-data-dir={resolved_data / 'window'}",
+            ])
         else:
             print(f"Afterimage v{__version__} listening on {url} (browser mode; press Ctrl+C to quit)")
             if sys.platform == "darwin":

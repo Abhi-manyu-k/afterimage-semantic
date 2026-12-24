@@ -746,7 +746,33 @@ class CompanionDB:
                 f"UPDATE pieces SET {cols} WHERE piece_id=?",
                 [*filtered.values(), piece_id],
             )
+            if new_rev_id != prev_rev_id:
+                self._fold_autosave(conn, piece_id, prev_rev_id, new_rev_id, now)
         return self.get_piece(piece_id, include_tracks=True)
+
+    @staticmethod
+    def _fold_autosave(
+        conn: sqlite3.Connection, piece_id: str, prev_rev_id: str | None, new_rev_id: str, now: str
+    ) -> None:
+        """Keep one autosave per five minutes, so history stays readable and the file stays small."""
+
+        def bucket(stamp: str) -> int:
+            return int(datetime.fromisoformat(stamp).timestamp() // 300)
+
+        prev = conn.execute("SELECT * FROM piece_revisions WHERE revision_id=?", (prev_rev_id,)).fetchone()
+        if (
+            prev is None
+            or prev["checkpoint_type"] != "autosave"
+            or bucket(prev["created_at"]) != bucket(now)
+            or conn.execute("SELECT 1 FROM playlist_tracks WHERE revision_id=? LIMIT 1", (prev_rev_id,)).fetchone()
+        ):
+            return
+        conn.execute(
+            "UPDATE piece_revisions SET parent_revision_id=? WHERE revision_id=?",
+            (prev["parent_revision_id"], new_rev_id),
+        )
+        conn.execute("DELETE FROM piece_revisions WHERE revision_id=?", (prev_rev_id,))
+        conn.execute("DELETE FROM embeddings WHERE revision_id=?", (prev_rev_id,))
 
     def create_checkpoint(
         self,
