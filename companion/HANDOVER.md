@@ -1,4 +1,4 @@
-# Afterimage Companion (v0.12.0) — UI & Engineering Handover
+# Afterimage Companion (v0.13.0) — UI & Engineering Handover
 
 A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
 
@@ -95,7 +95,7 @@ A Mac's Python is an app of its own, so Stage Manager showed its rocket even tho
 
 | File | Role |
 |---|---|
-| `companion/__init__.py` | Package version (`__version__ = "0.12.0"`). |
+| `companion/__init__.py` | Package version (`__version__ = "0.13.0"`). |
 | `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
