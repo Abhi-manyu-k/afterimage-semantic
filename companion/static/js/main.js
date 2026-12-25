@@ -1,5 +1,6 @@
-import { bookKey, initBook, saveBook, setCompanionVisible, setFocusMode, showBook, toggleCompanion } from "./book.js";
-import { foldLetter, initLetters, leaveLetters, lettersKey, saveLetter, showLetters, talkInLetters } from "./letters.js";
+import { bookKey, initBook, listenInBook, saveBook, setCompanionVisible, setFocusMode, showBook, toggleCompanion, versionsInBook } from "./book.js";
+import { foldLetter, initLetters, leaveLetters, lettersKey, listenInLetters, noteForTomorrow, pieceOpen, saveLetter, showLetters, talkInLetters, versionsInLetters } from "./letters.js";
+import { initListen, stopListening } from "./listen.js";
 import { initMornings, showMornings } from "./mornings.js";
 import { initPalette, openPalette } from "./palette.js";
 import { applyType, initSettings, openSettings } from "./settings.js";
@@ -7,8 +8,9 @@ import { LiveSky, setPlace, setSmall } from "./sky.js";
 import { refreshModel } from "./talk.js";
 import { escapeWorld, initWorld, leaveWorld, saveKnown, seeWorld, showWorld, talkInWorld } from "./world.js";
 import { openGather } from "./gather.js";
-import { closePage, currentDate, focusPage, initToday, openDay, save, setMargin, showVersions, toggleMargin, useSettings } from "./today.js";
+import { closePage, currentDate, focusPage, initToday, listenToday, openDay, save, setMargin, toggleMargin, useSettings, versionsToday } from "./today.js";
 import { $, api, attempt, command, keyName, saveFile, showToast, todayDate } from "./util.js";
+import { closeVersions } from "./versions.js";
 
 const sky = new LiveSky($("sky"));
 sky.setDate(todayDate());
@@ -23,6 +25,7 @@ function roomLight() {
 }
 
 async function goTo(name, id) {
+  stopListening({ settle: false });
   if (room() === "today") { await save(); setMargin(false); }
   if (room() === "book") { await saveBook(); setCompanionVisible(false); setFocusMode(false); }
   if (room() === "world" && name !== "world") await leaveWorld();
@@ -49,6 +52,13 @@ async function goTo(name, id) {
 const go = (name, id) => attempt(() => goTo(name, id));
 const companion = () => (room() === "book" ? toggleCompanion() : room() === "world" ? talkInWorld() : room() === "letters" ? talkInLetters() : room() === "today" ? toggleMargin() : go("today").then(() => setMargin(true)));
 
+/** The page there is to read or go back on, in whichever room it is. */
+const page = () => ({
+  today: $("page-text").value.trim() && { listen: listenToday, versions: versionsToday },
+  letters: pieceOpen() && { listen: listenInLetters, versions: versionsInLetters },
+  book: $("piece-body").offsetParent && { listen: listenInBook, versions: versionsInBook },
+})[room()] || null;
+
 const commands = [
   { label: "Today", keys: "⌘1", also: "write page", run: () => go("today", todayDate()) },
   { label: "World", keys: "⌘2", also: "characters people places connections worldbuilding ideas", run: () => go("world") },
@@ -65,7 +75,9 @@ const commands = [
   { label: "See your world as lines", also: "threads together connections list", run: () => attempt(() => seeWorld("lines")) },
   { label: "Your story so far", also: "plot theme what is it about", run: () => go("world", "story") },
   { label: "Finish the page", keys: "⌘↩", also: "close done", when: () => room() === "today" && $("page-text").value.trim(), run: closePage },
-  { label: "Earlier versions of this page", also: "restore history undo recover", when: () => room() === "today", run: showVersions },
+  { label: "Leave a note for tomorrow", also: "remind next time reminder continue thread morning", run: () => attempt(noteForTomorrow) },
+  { label: "Listen to this page", also: "read aloud voice speak hear say", when: page, run: () => page()?.listen() },
+  { label: "What you cut from this page", also: "earlier versions restore history undo recover deleted lines removed", when: () => page() || room() === "today", run: () => attempt(() => (page()?.versions || versionsToday)()) },
   { label: "Settings", keys: "⌘,", also: "model typeface light goal size", run: () => openSettings() },
   { label: "Export all morning pages", also: "save download markdown", run: () => saveFile("pages") },
   { label: "Export your world", also: "save download markdown characters places", run: () => saveFile("world") },
@@ -84,12 +96,12 @@ document.addEventListener("keydown", (e) => {
     if (key === "s" && room() !== "book") { e.preventDefault(); attempt(() => (room() === "letters" ? saveLetter() : save())).then(() => showToast("Saved. It always is.")); return; }
   }
   if (typing) return;
+  if (e.key === "Escape" && (closeVersions() || stopListening())) { e.preventDefault(); return; }
   if (room() === "book" && bookKey(e)) { e.preventDefault(); return; }
   if (room() === "letters" && lettersKey(e)) { e.preventDefault(); return; }
   if (e.key === "Escape" && room() === "world") escapeWorld();
   if (e.key === "Escape" && room() === "today") {
-    if (!$("revisions-drawer").classList.contains("hidden")) $("revisions-drawer").classList.add("hidden");
-    else if (document.body.classList.contains("closing")) $("postcard-return").click();
+    if (document.body.classList.contains("closing")) $("postcard-return").click();
     else if (document.body.classList.contains("margin-open")) setMargin(false);
     else document.body.classList.remove("writing");
   }
@@ -104,6 +116,8 @@ for (const [id, title] of [["btn-companion", "Companion ⌘J"], ["btn-palette", 
 document.querySelectorAll("#rooms a").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); go(a.dataset.room, a.dataset.room === "today" ? todayDate() : undefined); }));
 $("btn-companion").onclick = companion;
 $("btn-palette").onclick = openPalette;
+$("btn-close-revisions").onclick = closeVersions;
+$("revisions-drawer").addEventListener("mousedown", (e) => { if (e.target === $("revisions-drawer")) closeVersions(); });
 $("btn-settings").onclick = () => openSettings();
 dark.addEventListener("change", roomLight);
 
@@ -112,6 +126,7 @@ initMornings({ goTo: go });
 initWorld({ openSettings, goTo: go });
 initLetters({ sky, openSettings, goTo: go });
 initBook({ openSettings, goTo: go });
+initListen();
 initSettings();
 initPalette({ list: commands, goTo });
 

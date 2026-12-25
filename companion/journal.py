@@ -20,9 +20,9 @@ from typing import Any, Iterator
 from .config import DEFAULT_LLM_ENDPOINT, get_data_dir
 from .kept import Kept
 from .lent import Lent
+from .pages import worth_keeping
 
 SNAPSHOT_MINUTES = 5
-LARGE_CUT_CHARS = 200
 BACKUPS_KEPT = 14
 
 SCHEMA_SQL = """
@@ -36,7 +36,9 @@ CREATE TABLE IF NOT EXISTS days (
     risen INTEGER NOT NULL DEFAULT 0,
     light REAL NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    note_piece TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS day_snapshots (
@@ -72,6 +74,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "lookups": "ask",  # ask | off: whether words may go to Wikipedia, each time with a click
 }
 
+_NEVER = "1970-01-01T00:00:00.000+00:00"  # when a day that only holds a note was last written on
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -102,10 +105,21 @@ class Journal:
         with self._open() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA_SQL)
+            self._bring_up_to_date(conn)
         try:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
+
+    @staticmethod
+    def _bring_up_to_date(conn: sqlite3.Connection) -> None:
+        """A journal from before there were notes for tomorrow gets the room for them. Nothing in it is touched."""
+        for column in {"note", "note_piece"} - {row["name"] for row in conn.execute("PRAGMA table_info(days)")}:
+            try:
+                conn.execute(f"ALTER TABLE days ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc):  # another window was quicker
+                    raise
 
     def _open_watch(self) -> sqlite3.Connection:
         """Dedicated non-writing connection so PRAGMA data_version sees every commit."""
@@ -201,7 +215,7 @@ class Journal:
         with self._open() as conn:
             row = conn.execute("SELECT * FROM days WHERE date=?", (day,)).fetchone()
         if row is None:
-            return {"date": day, "body": "", "kept_line": "", "words": 0, "risen": False, "light": 0.0, "updated_at": None}
+            return {"date": day, "body": "", "kept_line": "", "words": 0, "risen": False, "light": 0.0, "updated_at": None, "note": "", "note_piece": ""}
         return self._day(row)
 
     @staticmethod
@@ -216,44 +230,64 @@ class Journal:
         body: str | None = None,
         kept_line: str | None = None,
         risen: bool | None = None,
+        note: str | None = None,
+        note_piece: str | None = None,
     ) -> dict[str, Any]:
-        """Save a page verbatim. Earlier wording is snapshotted as the page changes."""
+        """Save a page verbatim. Earlier wording is snapshotted as the page changes. A note for tomorrow is beside the page and
+        not on it, so leaving one doesn't count as having written."""
         parse_day(day)
         now = _now()
         goal = max(1, int(self.settings()["goal"]))
         with self._write() as conn:
             row = conn.execute("SELECT * FROM days WHERE date=?", (day,)).fetchone()
             if row is None:
-                if not (body or "").strip() and not kept_line and not risen:
+                if not (body or "").strip() and not kept_line and not risen and not (note or "").strip():
                     # Opening a blank page is not writing one.
                     return {**self.get_day(day)}
-                conn.execute("INSERT INTO days(date, created_at, updated_at) VALUES (?, ?, ?)", (day, now, now))
+                conn.execute("INSERT INTO days(date, created_at, updated_at) VALUES (?, ?, ?)", (day, now, now if body is not None or kept_line or risen else _NEVER))
                 row = conn.execute("SELECT * FROM days WHERE date=?", (day,)).fetchone()
             old = row["body"]
             new = old if body is None else body
-            if old.strip() and new != old and self._needs_snapshot(conn, day, old, new):
-                conn.execute("INSERT INTO day_snapshots(date, body, created_at) VALUES (?, ?, ?)", (day, old, now))
+            if old.strip() and new != old:
+                self._put_aside(conn, day, old, new, now)
             words = count_words(new)
             is_risen = bool(row["risen"]) or bool(risen) or words >= goal
             light = 1.0 if is_risen else max(0.0, min(1.0, words / goal))
-            conn.execute(
-                "UPDATE days SET body=?, kept_line=?, words=?, risen=?, light=?, updated_at=? WHERE date=?",
-                (new, row["kept_line"] if kept_line is None else kept_line.strip(), words, int(is_risen), light, now, day),
-            )
+            if note is not None:
+                left = " ".join(note.split())
+                conn.execute("UPDATE days SET note=?, note_piece=? WHERE date=?", (left, "" if not left else row["note_piece"] if note_piece is None else note_piece, day))
+            if body is not None or kept_line is not None or risen is not None:
+                conn.execute(
+                    "UPDATE days SET body=?, kept_line=?, words=?, risen=?, light=?, updated_at=? WHERE date=?",
+                    (new, row["kept_line"] if kept_line is None else kept_line.strip(), words, int(is_risen), light, now, day),
+                )
             row = conn.execute("SELECT * FROM days WHERE date=?", (day,)).fetchone()
         return self._day(row)
 
     @staticmethod
-    def _needs_snapshot(conn: sqlite3.Connection, day: str, old: str, new: str) -> bool:
-        if len(old) - len(new) >= LARGE_CUT_CHARS:
-            return True
-        last = conn.execute(
-            "SELECT created_at FROM day_snapshots WHERE date=? ORDER BY id DESC LIMIT 1", (day,)
-        ).fetchone()
-        if last is None:
-            return True
-        age = datetime.now(timezone.utc) - datetime.fromisoformat(last["created_at"])
-        return age.total_seconds() >= SNAPSHOT_MINUTES * 60
+    def _put_aside(conn: sqlite3.Connection, day: str, old: str, new: str, now: str) -> None:
+        """Keep how the page read every few minutes, and whatever was there before a line or more went."""
+
+        def soon(earlier: sqlite3.Row, later: str) -> bool:
+            return (datetime.fromisoformat(later) - datetime.fromisoformat(earlier["created_at"])).total_seconds() < SNAPSHOT_MINUTES * 60
+
+        last, before = [*conn.execute("SELECT * FROM day_snapshots WHERE date=? ORDER BY id DESC LIMIT 2", (day,)), None, None][:2]
+        if last is not None and soon(last, now):
+            keep, still = worth_keeping(last["body"], old, new)
+            if not still and before is not None and soon(before, last["created_at"]):
+                conn.execute("DELETE FROM day_snapshots WHERE id=?", (last["id"],))
+            if not keep:
+                return
+        conn.execute("INSERT INTO day_snapshots(date, body, created_at) VALUES (?, ?, ?)", (day, old, now))
+
+    def note_for(self, day: str) -> dict[str, str] | None:
+        """What the writer left themselves to come back to. It waits however long it takes, until a later day has been written on."""
+        parse_day(day)
+        with self._open() as conn:
+            row = conn.execute("SELECT date, note, note_piece FROM days WHERE note != '' AND date < ? ORDER BY date DESC LIMIT 1", (day,)).fetchone()
+            if row is None or conn.execute("SELECT 1 FROM days WHERE date > ? AND date < ? AND TRIM(body) != '' LIMIT 1", (row["date"], day)).fetchone():
+                return None
+        return dict(row)
 
     def snapshots(self, day: str) -> list[dict[str, Any]]:
         parse_day(day)
@@ -294,11 +328,16 @@ class Journal:
 
     def export_markdown(self) -> str:
         parts = ["# Morning pages", ""]
-        for day in self.list_days():
+        with self._open() as conn:
+            rows = conn.execute("SELECT * FROM days WHERE TRIM(body) != '' OR note != '' ORDER BY date ASC").fetchall()
+        for day in rows:
             parts += [f"## {day['date']}", ""]
             if day["kept_line"]:
                 parts += [f"> {day['kept_line']}", ""]
-            parts += [day["body"], ""]
+            if day["body"].strip():
+                parts += [day["body"], ""]
+            if day["note"]:
+                parts += [f"*For the next day: {day['note']}*", ""]
         return "\n".join(parts)
 
     # Conversation -------------------------------------------------------

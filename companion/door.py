@@ -14,7 +14,7 @@ import json
 import re
 import threading
 import traceback
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -23,8 +23,8 @@ from urllib.parse import unquote, urlsplit
 from . import __version__, muse
 from .config import DEFAULT_PROJECT_NAME, LOOPBACK_HOSTS, get_data_dir
 from .db import CompanionDB
-from .journal import Journal
-from .letters import Letters
+from .journal import Journal, parse_day
+from .letters import Letters, yours
 from .safety import copy_before_update
 from .world import World
 
@@ -137,7 +137,29 @@ def lines_for(
             lines.insert(min(1, len(lines)), {"kind": "letter", "date": "", "line": f"“{quote}” {spark['line']}" if quote else spark["line"], "label": "A loose end of yours" if quote else "Something you could write"})
     if left:  # whatever they were in the middle of comes first
         lines.insert(0, {"kind": "page", "date": "", "line": left["line"], "label": left["label"], "piece": left["id"]})
+    note = note_for(journal, db, letters, day)
+    if note:  # unless they left themselves a note
+        lines.insert(0, note)
     return lines
+
+
+def note_for(journal: Journal, db: CompanionDB, letters: Letters, day: str) -> dict[str, Any] | None:
+    """The note the writer left for this day. It has done its work once anything was written on a day in between."""
+    left = journal.note_for(day)
+    if left is None:
+        return None
+    start = [datetime.fromisoformat(f"{d}T03:00").astimezone(timezone.utc).isoformat(timespec="milliseconds")
+             for d in ((parse_day(left["date"]) + timedelta(days=1)).isoformat(), day)]
+    with db.read() as conn:
+        if conn.execute("SELECT 1 FROM piece_revisions WHERE created_at >= ? AND created_at < ? LIMIT 1", start).fetchone():
+            return None
+    try:
+        piece = letters.piece(left["note_piece"]) if left["note_piece"] else None
+    except KeyError:  # thrown away since, or in another book
+        piece = None
+    when = muse.when_label(parse_day(left["date"]), parse_day(day))
+    return {"kind": "note", "date": left["date"], "line": left["note"], "piece": piece["id"] if piece else "",
+            "label": f"You left yourself this {when}" + (f", for {yours(piece)}" if piece else "")}
 
 
 def day_for(journal: Journal, db: CompanionDB, day: str, listener: Any = None, all_of_them: bool = True) -> dict[str, Any]:

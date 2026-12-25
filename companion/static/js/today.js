@@ -1,9 +1,12 @@
 // Today: a page before dawn. Writing raises the sun.
 import { startPiece } from "./letters.js";
+import { listenTo } from "./listen.js";
+import { keepNote, readNote } from "./note.js";
 import { Paper } from "./paper.js";
 import { gradientFor, skyFor } from "./sky.js";
 import { Talk, talks, wakeModel } from "./talk.js";
-import { $, api, attempt, esc, longDate, send, showToast, slideOver, todayDate, words, unsaved } from "./util.js";
+import { $, api, attempt, longDate, send, showToast, slideOver, todayDate, words, unsaved } from "./util.js";
+import { showVersions } from "./versions.js";
 
 let sky, openSettings, goTo;
 let settings = { goal: 250, light: "sunrise" };
@@ -117,39 +120,20 @@ function saveOnLeaving() {
   if (body.length < 60000) fetch(`/api/days/${day.date}`, { method: "PUT", body, keepalive: true, headers: { "Content-Type": "application/json" } }).catch(() => {});
 }
 
-/** Earlier wording of this page, for the morning you delete the good part. */
-export async function showVersions() {
+/** Lines that were taken out, and earlier wording of this page, for the morning you delete the good part. */
+export async function versionsToday() {
   await save();
-  const { snapshots } = await api(`/api/days/${day.date}/snapshots`);
-  if (!snapshots.length) return showToast("No earlier versions of this page yet.");
-  $("revisions-list").innerHTML = snapshots.map((s, i) => `
-    <div class="rev-row">
-      <div class="rev-head"><span>${esc(new Date(s.created_at).toLocaleTimeString(undefined, { timeStyle: "short" }))} · ${words(s.words)}</span>
-        <button class="micro-btn" type="button" data-i="${i}">Restore</button></div>
-      <div class="rev-excerpt" dir="auto">${esc(s.body)}</div>
-    </div>`).join("");
-  const put = (body) => {
-    area().value = body;
-    area().dispatchEvent(new Event("input"));
-    return save();
-  };
-  $("revisions-list").querySelectorAll("[data-i]").forEach((button) => (button.onclick = () => attempt(async () => {
-    const before = area().value;
-    $("revisions-drawer").classList.add("hidden");
-    await put(snapshots[button.dataset.i].body);
-    focusPage();
-    showToast("Restored", { label: "Undo", run: () => attempt(() => put(before)) });
-  })));
-  $("revisions-drawer").classList.remove("hidden");
-  $("btn-close-revisions").focus();
+  await showVersions({ path: `/api/days/${day.date}/snapshots`, paper, scroller: $("page-scroll"), piece: letters && ((body) => startPiece({ body })) });
 }
+
+export const listenToday = () => listenTo({ paper, scroller: $("page-scroll") });
 
 // The page ------------------------------------------------------------
 
 function showCount() {
   const n = paper.words;
   $("page-count").textContent = n ? words(n) + (day.risen || settings.light !== "sunrise" ? "" : ` · sunrise at ${settings.goal}`) : "";
-  $("page-done").classList.toggle("hidden", !n);
+  for (const id of ["page-done", "page-listen", "page-cut"]) $(id).classList.toggle("hidden", !n);
   $("today").classList.toggle("begun", n > 0);
   $("today").style.setProperty("--begun", Math.min(1, n / 25));
 }
@@ -200,7 +184,7 @@ function showLine({ fresh = true } = {}) {
   const el = $("afterimage-line");
   el.textContent = line.line;
   $("afterimage-source").textContent = line.label;
-  $("afterimage-source").disabled = !line.date && !line.owner && !["letter", "page"].includes(line.kind);
+  $("afterimage-source").disabled = !line.date && !line.owner && !["letter", "page"].includes(line.kind) || (line.kind === "note" && !line.piece);
   $("afterimage-another").classList.toggle("hidden", lines.length < 2 && !more);
   if (fresh) {
     el.classList.remove("appearing");
@@ -352,9 +336,11 @@ export async function closePage() {
   $("postcard-words").textContent = words(paper.words);
   $("postcard-line").textContent = "";
   $("postcard-echo").classList.add("hidden");
+  $("postcard-note").value = "";
   $("postcard").classList.remove("hidden");
   const date = day.date;
   const here = () => run === closing && day.date === date;
+  readNote().then(({ left }) => { if (here() && !$("postcard-note").value) $("postcard-note").value = left.line; });
   await attempt(async () => {
     await save({ risen: true });
     let skip = 0;
@@ -381,7 +367,16 @@ export async function closePage() {
     $("postcard-echo").onclick = () => goTo("today", echo.date);
     $("postcard-echo").classList.remove("hidden");
   });
-  if (here()) $("postcard-save").focus({ preventScroll: true });
+  if (here() && document.activeElement !== $("postcard-note")) $("postcard-save").focus({ preventScroll: true });
+}
+
+/** One line for the next time, kept as it is typed. */
+let noting = 0;
+async function noteTyped(now) {
+  clearTimeout(noting);
+  noting = 0;
+  if (!now) { unsaved("note", true); noting = setTimeout(() => noteTyped(true), 500); return; }
+  if (await attempt(() => keepNote($("postcard-note").value))) unsaved("note", false);
 }
 
 function wrap(ctx, text, width) {
@@ -481,13 +476,24 @@ export function initToday(deps) {
   $("afterimage-ask").onclick = askOpening;
   $("afterimage-source").onclick = () => {
     const line = lines[lineAt];
-    if (line.kind === "page") return goTo(letters && localStorage.getItem("afterimage.desk") !== "book" ? "letters" : "book", line.piece);
+    if (line.piece) return goTo(letters && localStorage.getItem("afterimage.desk") !== "book" ? "letters" : "book", line.piece);
     return line.kind === "letter" ? goTo("letters", "loose") : line.owner ? goTo("world", line.owner) : goTo("today", line.date);
   };
   $("afterimage-bring").onclick = () => goTo("world", "gather");
   $("page-back").onclick = () => goTo("today", todayDate());
   $("margin-close").onclick = () => setMargin(false);
   $("page-done").onclick = closePage;
+  $("page-listen").onclick = listenToday;
+  $("page-cut").onclick = () => attempt(versionsToday);
+  $("postcard-note").oninput = () => noteTyped(false);
+  $("postcard-note").onblur = () => noting && noteTyped(true);
+  $("postcard-note").onkeydown = (e) => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();
+    noteTyped(true);
+    $("postcard-save").focus({ preventScroll: true });
+    if (e.target.value.trim()) showToast("It will be here when you come back.");
+  };
   $("postcard-return").onclick = () => { closing++; hidePostcard(); focusPage(); };
   $("postcard-mornings").onclick = () => { hidePostcard(); goTo("mornings"); };
   $("postcard-save").onclick = () => attempt(savePicture);

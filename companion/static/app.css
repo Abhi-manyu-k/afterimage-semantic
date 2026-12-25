@@ -303,3 +303,39 @@ dialog[open] { animation: arrive 0.22s var(--ease); }
 #settings progress { width: 100%; height: 6px; margin: 6px 0 4px; appearance: none; -webkit-appearance: none; border: 0; border-radius: 6px; overflow: hidden; background: var(--wash); }
 #settings progress::-webkit-progress-bar { background: var(--wash); }
 #settings progress::-webkit-progress-value { border-radius: 6px; background: var(--echo); transition: width 0.4s; }
+
+/* Beside the page: hearing it, and what was cut from it. They step back while somebody is writing. */
+.foot-quiet { padding: 5px 9px; margin: 0 -5px; border-radius: 8px; color: #dfe5f1; text-shadow: 0 1px 8px rgba(8, 12, 24, 0.7); transition: background-color 0.15s; }
+.foot-quiet:hover { background: rgba(214, 224, 242, 0.14); color: #fff; }
+[data-light="day"] #page-foot .foot-quiet { color: var(--ink); text-shadow: 0 0 10px rgba(255, 255, 255, 0.9), 0 0 4px rgba(255, 255, 255, 0.8); }
+[data-light="day"] #page-foot .foot-quiet:hover { background: var(--glass); }
+
+/* One line for the next time */
+#postcard-tomorrow { display: grid; gap: 4px; width: min(100%, 27em); margin-top: 5vh; color: var(--soft); }
+#postcard-note { width: 100%; padding: 6px 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; outline: none; text-align: center; font: italic 400 20px/1.4 var(--serif); color: var(--ink); caret-color: var(--sun); transition: border-color 0.15s; }
+#postcard-note:focus { border-color: var(--sun); }
+#postcard-note::placeholder { color: var(--faint); opacity: 1; }
+
+/* The page, read aloud: the sentence being read is lit from behind */
+.listening .paper-holder { isolation: isolate; }
+.said-now { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.said-now i { position: absolute; border-radius: 5px; background: var(--mark); animation: lit 0.25s ease-out; }
+.sheet .said-now i { background: rgba(255, 178, 90, 0.34); }
+@keyframes lit { from { opacity: 0; } }
+.listening :is(#page-foot, #letter-bar) { visibility: hidden; }
+#listen-bar { position: fixed; z-index: 40; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 24px); padding: 8px 10px; border-radius: 14px; background: var(--raised); color: var(--ink); box-shadow: var(--shadow); }
+#listen-bar label { display: flex; align-items: center; min-width: 0; gap: 4px; color: var(--soft); white-space: nowrap; }
+#listen-bar select { min-width: 0; max-width: 190px; padding: 5px 6px; border: 0; border-radius: 8px; background: none; color: var(--ink); cursor: pointer; text-overflow: ellipsis; }
+#listen-bar select:hover { background: var(--wash); }
+#listen-bar option, #listen-bar optgroup { color: #1a2233; background: #fff; }
+#listen-play { min-width: 84px; }
+@media (max-width: 620px) { #listen-who { display: none; } #listen-bar select { max-width: 120px; } #letter-note { display: none; } }
+
+/* What was cut */
+.rev-none { padding: 6px 2px 2px; color: var(--soft); font: 400 18px/1.5 var(--serif); text-wrap: pretty; }
+#revisions-list h4 { margin: 24px 2px 10px; color: var(--soft); font: 400 13.5px var(--sans); }
+#revisions-list .rev-head { align-items: center; gap: 12px; }
+.cut-row .rev-head { margin: 7px 0 0; }
+.cut-text { font: 400 18.5px/1.5 var(--serif); white-space: pre-wrap; unicode-bidi: plaintext; color: var(--ink); }
+.rev-do { display: flex; gap: 4px; margin-right: -8px; }
+.rev-more { margin: 2px 0 6px; }

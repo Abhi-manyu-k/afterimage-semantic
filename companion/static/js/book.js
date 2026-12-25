@@ -1,7 +1,9 @@
 // The book: chapters, letters, playlists and drafts, with its four reading tools.
+import { listenTo, stopListening } from "./listen.js";
 import { Paper } from "./paper.js";
 import { Talk, talks, wakeModel } from "./talk.js";
 import { $, api, askText, attempt, command, esc, keepPlace, lastPlace, latest, saveFile, send, showToast, words, unsaved } from "./util.js";
+import { showVersions } from "./versions.js";
 
 let paper, talk, openSettings, goTo;
 
@@ -402,7 +404,7 @@ async function openPiece(pieceId) {
   const piece = await api(`/api/pieces/${pieceId}`);
   const another = state.activePieceId !== piece.piece_id;
   const writing = document.activeElement === $("piece-body");
-  if (another) $("editor-pane").scrollTop = 0;
+  if (another) { stopListening({ settle: false }); $("editor-pane").scrollTop = 0; }
   state.activePieceId = piece.piece_id;
   state.activePiece = piece;
   state.activeChapterId = piece.chapter_id;
@@ -1103,34 +1105,26 @@ function openSideBySide(rationale, before, after, onApply) {
   $("side-by-side-modal").classList.remove("hidden");
 }
 
-const REVISION = { autosave: "saved as you wrote", manual_checkpoint: "version you saved", import: "imported", restore: "restored", accepted_edit: "accepted edit" };
-
-async function openRevisionsModal() {
-  if (!state.activePieceId) return;
-  const data = await api(`/api/pieces/${state.activePieceId}/revisions`);
-  const body = $("revisions-list");
-  body.innerHTML = (data.revisions || [])
-    .map(
-      (r) => `
-    <div class="rev-row">
-      <div class="rev-head">
-        <span>${esc(new Date(r.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))} · ${REVISION[r.checkpoint_type] || ""}</span>
-        <button class="micro-btn" type="button" data-rev-restore="${esc(r.revision_id)}">Restore</button>
-      </div>
-      <div class="rev-excerpt" dir="auto">${esc(r.body || "(empty)")}</div>
-    </div>`
-    )
-    .join("");
-  body.querySelectorAll("[data-rev-restore]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      await api(`/api/pieces/${state.activePieceId}/revisions/${btn.dataset.revRestore}/restore`, { method: "POST" });
-      $("revisions-drawer").classList.add("hidden");
+/** What was cut from this piece, and its earlier versions, with the details and the songs they had. */
+async function openVersions() {
+  const id = state.activePieceId;
+  if (!id) return;
+  await flushAutosave();
+  await showVersions({
+    path: `/api/pieces/${id}/versions?all=true`, paper, scroller: $("editor-pane"),
+    restore: async (s) => {
+      await api(`/api/pieces/${id}/revisions/${s.id}/restore`, { method: "POST" });
       showToast("Restored");
-      await loadManuscript(state.activePieceId);
-    });
+      await loadManuscript(id);
+    },
   });
-  $("revisions-drawer").classList.remove("hidden");
 }
+
+const listenInBook = () => {
+  setViewMode("edit");
+  const who = state.activePiece?.displayed_sender || "";
+  return listenTo({ paper, scroller: $("editor-pane"), who, seat: Math.max(0, (state.manuscript?.correspondents || []).indexOf(who)) });
+};
 
 function bindGlobalEvents() {
   $("project-select").addEventListener("change", async (e) => {
@@ -1301,9 +1295,8 @@ function bindGlobalEvents() {
 
   $("btn-revisions").addEventListener("click", () => {
     $("more-menu").classList.add("hidden");
-    openRevisionsModal();
+    attempt(openVersions);
   });
-  $("btn-close-revisions").addEventListener("click", () => $("revisions-drawer").classList.add("hidden"));
   $("btn-close-sbs").addEventListener("click", () => $("side-by-side-modal").classList.add("hidden"));
   $("btn-sbs-dismiss").addEventListener("click", () => $("side-by-side-modal").classList.add("hidden"));
   $("btn-sbs-apply").addEventListener("click", async () => {
@@ -1409,7 +1402,6 @@ function bookKey(e) {
   else if (command(e) && !e.altKey && e.key.toLowerCase() === "s") $("btn-checkpoint").click();
   else if (e.key === "Escape") {
     if (!$("more-menu").classList.contains("hidden")) $("more-menu").classList.add("hidden");
-    else if (!$("revisions-drawer").classList.contains("hidden")) $("revisions-drawer").classList.add("hidden");
     else if (!$("side-by-side-modal").classList.contains("hidden")) $("side-by-side-modal").classList.add("hidden");
     else if (state.focusMode) setFocusMode(false);
     else if (state.companionVisible) setCompanionVisible(false);
@@ -1438,4 +1430,4 @@ async function showBook(pieceId = null) {
   paper.fit();
 }
 
-export { bookKey, flushAutosave as saveBook, initBook, setCompanionVisible, setFocusMode, showBook, toggleCompanion };
+export { bookKey, flushAutosave as saveBook, initBook, listenInBook, openVersions as versionsInBook, setCompanionVisible, setFocusMode, showBook, toggleCompanion };
