@@ -140,6 +140,7 @@ class AppContext:
         """Whether Afterimage wakes the model and puts it away, or leaves that to the writer."""
         with_app = bool(self.journal.settings()["llm_with_app"])
         self.llm.hold = with_app
+        self.llm.name_of = self.keeper.name_of if with_app else None
         self.llm.before = (lambda: self.keeper.until_ready(self.llm.endpoint, self.llm.preferred_model)) if with_app else None
 
     def share_model_settings(self) -> None:

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
-from .config import DEFAULT_LLM_ENDPOINT, validate_loopback_url
+from .config import DEFAULT_LLM_ENDPOINT, WORDS_ONLY, validate_loopback_url
 
 
 # Local servers that speak the OpenAI-compatible protocol on their default ports.
@@ -199,6 +199,7 @@ class LocalLLMClient:
         self.reads = READS
         self.before: Callable[[], Iterator[dict[str, Any]]] | None = None  # wakes the model, saying how that is going
         self.asked: deque[dict[str, Any]] = deque(maxlen=12)  # how long the last few answers took. Never what was said
+        self.name_of: Callable[[str], str] | None = None  # what the model is called where it is loaded, if not that
         self._ollama: dict[str, bool] = {}
         self._plain: set[str] = set()
         self._turn = threading.Lock()
@@ -222,7 +223,7 @@ class LocalLLMClient:
                 raw = resp.read().decode("utf-8", errors="replace")
             payload = json.loads(raw) if raw else {}
             data = payload.get("data", []) if isinstance(payload, dict) else []
-            models = [item.get("id", "") for item in data if isinstance(item, dict) and item.get("id")]
+            models = [item["id"] for item in data if isinstance(item, dict) and item.get("id") and not str(item["id"]).startswith(WORDS_ONLY)]
             # Ollama lists "name" as "name:latest". Without this, asking for one model could quietly get another.
             wanted = {self.preferred_model, f"{self.preferred_model}:latest"}
             selected = next((m for m in models if m in wanted), None) or next(iter(chat_models(models)), None)
@@ -281,7 +282,7 @@ class LocalLLMClient:
         small computer that would use up the whole reply."""
         base = validate_loopback_url(self.endpoint)
         if self._is_ollama():
-            body = {"model": model, "messages": messages, "stream": True, "think": False,
+            body = {"model": self.name_of(model) if self.name_of else model, "messages": messages, "stream": True, "think": False,
                     "options": {"num_predict": max_tokens, "temperature": temperature, "num_ctx": self.reads}, **({"keep_alive": self.keep} if self.hold else {})}
             return f"{base.removesuffix('/v1')}/api/chat", body, {}
         extra = {} if base in self._plain else {"reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": False}}

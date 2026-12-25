@@ -11,6 +11,7 @@ APP_NAME = "Afterimage Companion"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_LLM_ENDPOINT = "http://127.0.0.1:1234/v1"
+WORDS_ONLY = "afterimage-words-only/"  # how Ollama lists what keeper.words_only() makes
 MAX_ACTIVE_CANDIDATES = 24
 MAX_PREFERENCE_RULES = 50
 MAX_EXAMPLES_PER_RULE = 20
