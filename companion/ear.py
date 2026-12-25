@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from functools import lru_cache
 from statistics import median
 
 from .embeddings import _compute_lexical_terms, _cosine_sparse_pre, _extract_lexical_terms_cached, _norm_sparse
@@ -20,6 +21,17 @@ ENOUGH = 150  # words by one person before anything is said about how they write
 SURE = 350  # and by both, before saying what one does that the other doesn't
 LIMIT = 3.0  # as in memory.py: no single word may decide on its own
 _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*|[?!…—]", re.UNICODE)
+
+
+@lru_cache(maxsize=800)
+def _counted(text: str) -> Counter[str]:
+    """How often each word is in one text. A piece is counted once and not again until it changes. Not to be written to."""
+    return Counter(words_in(text))
+
+
+@lru_cache(maxsize=800)
+def _spoken(text: str) -> tuple[str, ...]:
+    return tuple(spoken(text))
 
 
 def words_in(text: str) -> list[str]:
@@ -36,18 +48,20 @@ class Voice:
     def __init__(self, mine: list[str], theirs: list[str]):
         self.mine, self.pieces = Counter(), Counter()
         for text in mine:
-            said = words_in(text)
+            said = _counted(text)
             self.mine.update(said)
-            self.pieces.update(set(said))
-        self.theirs = Counter(w for text in theirs for w in words_in(text))
+            self.pieces.update(said.keys())
+        self.theirs: Counter[str] = Counter()
+        for text in theirs:
+            self.theirs.update(_counted(text))
         self.count, self.other = sum(self.mine.values()), sum(self.theirs.values())
         self.texts = mine
-        self._spoken_by_text: list[list[str]] | None = None
+        self._spoken_by_text: list[tuple[str, ...]] | None = None
         self._all_spoken_cache: list[str] | None = None
 
-    def _spoken_groups(self) -> list[list[str]]:
+    def _spoken_groups(self) -> list[tuple[str, ...]]:
         if self._spoken_by_text is None:
-            self._spoken_by_text = [spoken(t) for t in self.texts]
+            self._spoken_by_text = [_spoken(t) for t in self.texts]
         return self._spoken_by_text
 
     def _all_spoken(self) -> list[str]:

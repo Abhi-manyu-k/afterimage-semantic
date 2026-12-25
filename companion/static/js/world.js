@@ -52,6 +52,7 @@ async function refresh(fresh = "") {
 
 const make = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e; };
 const said = (id) => (id === "story" ? "Your story" : figure(id)?.said || "");
+const portrait = (id) => (world.two || []).find((p) => p.id === id);
 const drifting = () => world.stars.filter((s) => !s.figures.length && !s.owner && !s.page && s.source !== "piece");
 
 function nameButton(id, label = figure(id).name) {
@@ -72,13 +73,16 @@ function draw(fresh = "") {
   const entry = (id, label) => {
     const b = nameButton(id, label);
     if (about === id) b.setAttribute("aria-current", "true");
+    if (portrait(id)) b.classList.add("lead", `hand-${portrait(id).hand}`);
     if (fresh && (id === fresh || world.stars.some((s) => s.id === fresh && s.owner === id))) b.classList.add("fresh");
     return b;
   };
   list.replaceChildren(entry("story", "Your story"));
   for (const [kind, title] of GROUPS) {
-    const some = world.figures.filter((f) => f.kind === kind);
+    let some = world.figures.filter((f) => f.kind === kind);
     if (!some.length) continue;
+    // The two who write to each other come first, each in their own hand.
+    if (kind === "person") some = [...(world.two || []).map((p) => figure(p.id)), ...some.filter((f) => !portrait(f.id))];
     const head = make("h2", { textContent: title });
     head.dataset.kind = kind;
     list.append(head, ...some.map((f) => entry(f.id)));
@@ -98,6 +102,7 @@ function draw(fresh = "") {
   $("world").classList.toggle("graph", seen);
   for (const b of $("world-view").children) b.setAttribute("aria-pressed", String((b.value === "graph") === seen));
   if (seen) return drawGraph(about);
+  $("world").classList.toggle("two", Boolean(world.two?.length));
   const box = $("world-threads");
   const same = box.dataset.about === `${about}${loose}`;
   const was = box.scrollTop;
@@ -105,7 +110,7 @@ function draw(fresh = "") {
   if (loose && !about) box.replaceChildren(make("h2", { textContent: "Notes about no one yet" }), ...drifting().map((s) => make("button", { type: "button", className: "thread-line", textContent: s.excerpt, dir: "auto", onclick: () => attempt(() => openStar(s.id)) })));
   else box.replaceChildren(...together(about, fresh));
   box.scrollTop = same ? was : 0;
-  box.querySelector(".thread.fresh")?.scrollIntoView({ block: "nearest" });
+  box.querySelector(".fresh")?.scrollIntoView({ block: "nearest" });
   return undefined;
 }
 
@@ -169,10 +174,11 @@ function together(about, fresh) {
     rows.push(thread(t, lines, about, fresh));
   }
   const title = about && about !== "story" ? make("h2", { dir: "auto", textContent: `${said(about).replace(/^./u, (c) => c.toUpperCase())} and…` }) : make("h2", { textContent: "Together, in your own words" });
-  if (!rows.length) {
+  const two = about || !world.two?.length ? [] : [make("div", { className: "portraits" }, ...world.two.map((p) => cover(p, fresh)))];
+  if (!rows.length && !two.length) {
     return about === "story" || !world.figures.length ? [] : [title, make("p", { className: "no-lines", textContent: about ? "Nobody and nothing else shares a line with this one yet." : "When two of these names share a line, in a page or in an answer, the line will be here." })];
   }
-  const out = [title, ...rows];
+  const out = [...two, ...(rows.length ? [title, ...rows] : [])];
   if (!about && world.apart.length) {
     out.push(make("h2", { textContent: "Not on a page together yet" }), make("p", { className: "thread-apart" }, ...world.apart.map(([a, b]) => make("button", {
       type: "button", textContent: `${figure(a).name} and ${said(b)}`, dir: "auto", title: "Write a page with both of them", onclick: () => writeScene(`Put ${said(a)} and ${said(b)} in one room.`),
@@ -197,6 +203,63 @@ function thread(t, lines, about, fresh, names = [t.a, t.b]) {
     row.append(more);
   }
   return row;
+}
+
+// The two who write to each other -------------------------------------
+// How each of them writes, what they say about themselves, and what the other says about them. Counted and copied, never guessed.
+
+/** What can be counted about how somebody writes. */
+const counted = (p) => [...p.says, ...(p.words.length ? [`Comes back to ${p.words.join(", ")}.`] : [])].join(" ");
+
+/** One line that says something about them, where it stands, and what the writer has built on it so far. */
+function trait(p, l, fresh = "") {
+  const row = make("article", { className: "trait" },
+    l.who === "silent" ? make("p", { className: "trait-line plain", textContent: l.line, dir: "auto" })
+      : make("button", { type: "button", className: "trait-line", textContent: `“${l.line}”`, dir: "auto", title: "Open the page it is on", onclick: () => attempt(() => openStar(l.star, l.line)) }));
+  const foot = make("p", { className: "trait-from", dir: "auto" }, make("span", { textContent: l.label }));
+  if (l.answered) row.append(foot, make("button", { type: "button", className: `trait-built${fresh && fresh === l.answered ? " fresh" : ""}`, textContent: l.answer, dir: "auto", title: "Change it", onclick: () => build(p, l) }));
+  else {
+    foot.append(make("button", { type: "button", className: "trait-build", textContent: "Build on it", onclick: () => build(p, l) }),
+      make("button", { type: "button", className: "trait-not", textContent: "×", title: `Not a trait of ${p.name}`, ariaLabel: `Not a trait of ${p.name}`, onclick: () => setAside(p, l) }));
+    row.append(foot);
+  }
+  return row;
+}
+
+/** What is seen of them at a glance: a line of their own, one about them, and one more. */
+function cover(p, fresh) {
+  const box = make("section", { className: "portrait" }, make("h2", { className: `portrait-name hand-${p.hand}`, dir: "auto" }, make("button", { type: "button", textContent: p.name, onclick: () => attempt(() => openFigure(p.id)) })));
+  if (counted(p)) box.append(make("p", { className: "portrait-writes", textContent: counted(p) }));
+  // What was built on last stays in sight, and there is always something left to build on.
+  const newest = (a, b) => (b.answered === fresh) - (a.answered === fresh) || (a.since < b.since ? 1 : -1);
+  const built = p.lines.filter((l) => l.answered).sort(newest).slice(0, 2);
+  const first = [...built, ...p.lines.filter((l) => !l.answered).slice(0, 3 - built.length)];
+  box.append(...first.map((l) => trait(p, l, fresh)));
+  if (!p.lines.length) box.append(make("p", { className: "portrait-writes", textContent: `What ${p.name} says about themselves, and what ${p.other} says about them, is gathered here from your pages.` }));
+  if (p.lines.length > first.length) box.append(make("button", { type: "button", className: "portrait-more", textContent: `More about ${p.name}`, onclick: () => attempt(() => openFigure(p.id)) }));
+  return box;
+}
+
+/** All of it, at the top of what is known about them. What has been built on already is among the answers. */
+function wholePortrait(p) {
+  const some = (title, who) => { const lines = p.lines.filter((l) => l.who === who && !l.answered); return lines.length ? [heading(title), ...lines.map((l) => trait(p, l))] : []; };
+  return [...(counted(p) ? [make("p", { className: "portrait-writes", textContent: counted(p) })] : []),
+    ...some("In their own words", "own"), ...some(`What ${p.other} says`, "told"), ...some("Never brought up", "silent"), ...some("On your pages", "page")];
+}
+
+/** Ask something about that one line. The answer is kept with everything else that is known about them. */
+function build(p, l, at = 0) {
+  const [question, why] = l.asks[at % l.asks.length];
+  if (innerWidth <= 760 && (subject || shownStar)) closeSide(); // there the question is underneath
+  turn++;
+  setView("lines", false);
+  hideGuide(false);
+  show({ kind: "question", key: `${p.id}:${l.key}`, owner: p.id, about: p.name, owner_kind: "person", question_key: l.key, question, why, quote: l.who === "silent" ? "" : l.line, was: l.answer, another: l.asks.length > 1 ? () => build(p, l, at + 1) : null });
+}
+
+async function setAside(p, l) {
+  const put = async (aside) => { await send("POST", `/api/world/figures/${p.id}/lines`, { key: l.key, aside }); await refresh(); if (subject) await fillFigure(); };
+  if (await attempt(() => put(true).then(() => true))) showToast("It won't be shown as one.", { label: "Undo", run: () => attempt(() => put(false)) });
 }
 
 // The guide -----------------------------------------------------------
@@ -226,7 +289,7 @@ function show(next) {
   $("guide-actions").replaceChildren(...tell.actions);
   if (writes) {
     const box = $("guide-text");
-    box.value = localStorage.getItem(draftKey()) || "";
+    box.value = localStorage.getItem(draftKey()) || step.was || "";
     box.placeholder = tell.hint;
     grow(box);
     const talking = subject && $("world-side").dataset.tab === "talk"; // the cursor is in the conversation
@@ -258,7 +321,8 @@ const TELL = {
   },
   question: (s) => ({
     ask: s.question, quote: s.quote ? `“${s.quote}”` : "", why: s.why, hint: "In your own words. A fragment is fine.",
-    actions: [button("Keep it", keep, "primary keep"), button("Something else", skip, "plain"),
+    actions: [button("Keep it", keep, "primary keep"), ...(s.another ? [button("Another question", s.another, "plain")] : []),
+      s.was === undefined ? button("Something else", skip, "plain") : button("Not now", () => attempt(nextStep), "plain"),
       button("Ask me differently", askDifferently, "plain echo"), button("Three what-ifs", whatIfs, "plain echo")],
   }),
   new: (s) => ({
@@ -487,6 +551,7 @@ async function fillFigure() {
   const { kind, name, aliases } = d.figure;
   $("world-side").dataset.kind = kind;
   $("side-kind").textContent = kind === "story" ? "Your story" : KIND[kind];
+  $("side-name").className = portrait(id) ? `hand-${portrait(id).hand}` : "";
   $("side-name").textContent = kind === "story" ? (world.book === "default" ? "What is this about?" : world.book) : name;
   $("side-aka").textContent = aliases.length ? `Also ${aliases.join(", ")}` : "";
   $("side-more").classList.toggle("hidden", kind === "story");
@@ -494,13 +559,15 @@ async function fillFigure() {
   const box = $("side-know");
   const at = box.scrollTop;
   box.replaceChildren();
+  const two = portrait(id);
+  if (two) box.append(...wholePortrait(two), ...(d.answers.length ? [heading("What you've decided")] : []));
   for (const a of d.answers) {
     const item = document.createElement("article");
     item.className = "known";
     item.append(Object.assign(document.createElement("p"), { className: "known-ask", textContent: a.question, dir: "auto" }), editable(a.id, a.body, a.question));
     box.append(item);
   }
-  if (!d.answers.length) box.append(Object.assign(document.createElement("p"), { className: "known-none", textContent: kind === "story" ? "What you work out about the story is kept here." : d.stars.length ? "Nothing decided yet. Here is what your pages already say." : "Nothing yet. The question beside this is a place to begin." }));
+  if (!d.answers.length && !box.children.length) box.append(Object.assign(document.createElement("p"), { className: "known-none", textContent: kind === "story" ? "What you work out about the story is kept here." : d.stars.length ? "Nothing decided yet. Here is what your pages already say." : "Nothing yet. The question beside this is a place to begin." }));
   if (d.stars.length) {
     box.append(heading(kind === "story" ? "Around it" : "Where it comes up"));
     const add = (s) => {

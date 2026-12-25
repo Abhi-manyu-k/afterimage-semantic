@@ -157,7 +157,7 @@ body:not([data-model]) .guide-button.echo, [data-model="off"] .guide-button.echo
 #side-figure, #side-star { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .side-head { padding: 0 60px 0 26px; }
 .side-label { color: var(--tint); }
-.side-head h2 { margin-top: 3px; font: 400 34px/1.12 var(--serif); letter-spacing: -0.018em; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.side-head h2 { margin-top: 3px; font: 400 34px/1.12 var(--hand, var(--serif)); letter-spacing: -0.018em; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 [data-kind="law"] .side-head h2, [data-kind="story"] .side-head h2 { font-size: 26px; line-height: 1.2; }
 #side-aka { color: var(--soft); margin-top: 4px; }
 #side-aka:empty { display: none; }
@@ -252,3 +252,39 @@ body:not([data-model]) .guide-button.echo, [data-model="off"] .guide-button.echo
 #gather-bring:disabled { opacity: 0.45; }
 #gather.over { box-shadow: 0 0 0 2px var(--sun), 0 0 70px rgba(255, 184, 113, 0.4); }
 @media (max-width: 700px) { #gather-main { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } #gather-sources { flex-direction: row; flex-wrap: wrap; } }
+
+/* The two who write to each other. They come first, side by side, each named in their own hand. */
+#world.two #world-main { max-width: 760px; }
+#world.two #guide { width: 100%; max-width: 640px; margin: 0 auto; }
+#index-list button.lead { padding: 5px 10px; font-family: var(--hand); font-size: 23px; line-height: 1.3; color: #ffd9a3; }
+#index-list button.lead.hand-type { font-size: 18px; }
+#index-list button.lead.hand-print { font-size: 21px; }
+.portraits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 14px; margin: 0 16px 26px; }
+.portrait { min-width: 0; padding: 15px 18px 14px; border-radius: 16px; background: rgba(214, 224, 242, 0.055); }
+#world-threads .portrait-name { margin: 0; font-family: var(--hand); font-size: 34px; line-height: 1.25; }
+#world-threads .portrait-name.hand-type { font-size: 25px; }
+#world-threads .portrait-name.hand-print { font-size: 30px; }
+.portrait-name button { max-width: 100%; margin: 0 -8px; padding: 0 8px; border-radius: 9px; color: #ffd9a3; font: inherit; letter-spacing: inherit; overflow-wrap: anywhere; text-align: start; }
+.portrait-name button:hover { background: rgba(214, 224, 242, 0.09); }
+.portrait-writes { margin-top: 3px; color: var(--soft); font-size: 13.5px; text-wrap: pretty; }
+.trait { margin-top: 13px; }
+.trait-line { display: block; width: calc(100% + 16px); margin: 0 -8px; padding: 2px 8px; border-radius: 8px; text-align: start; font: 400 17.5px/1.42 var(--serif); color: var(--ink); text-wrap: pretty; unicode-bidi: plaintext; transition: background-color 0.15s; }
+.portrait .trait-line { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+button.trait-line:hover, button.trait-line:focus-visible { background: rgba(214, 224, 242, 0.075); }
+.trait-line.plain { color: #d3dbea; }
+.trait-from { display: flex; align-items: baseline; gap: 12px; margin-top: 2px; color: var(--faint); font-size: 13px; }
+.trait-from span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trait-from span:empty { display: none; }
+.trait-from button { flex: none; }
+.trait-build { color: var(--sun); font-weight: 500; }
+.trait-build:hover { color: #ffd9a3; text-decoration: underline; text-underline-offset: 3px; }
+.trait-not { width: 22px; margin: -4px 0 -4px -8px; border-radius: 6px; color: var(--faint); font-size: 17px; line-height: 22px; opacity: 0; transition: opacity 0.15s; }
+.trait:hover .trait-not, .trait-not:focus-visible { opacity: 1; }
+.trait-not:hover { color: var(--ink); background: rgba(214, 224, 242, 0.1); }
+.trait-built { display: block; width: calc(100% + 8px); margin: 6px 0 0; padding: 2px 8px 2px 12px; border-inline-start: 2px solid var(--sun); border-radius: 0 8px 8px 0; text-align: start; font: 400 17px/1.45 var(--serif); color: #ffe2bd; white-space: pre-line; unicode-bidi: plaintext; }
+.trait-built:hover { background: rgba(214, 224, 242, 0.075); }
+.trait-built.fresh { animation: kept 2.4s ease-out; }
+.portrait-more { margin: 13px -8px 0; padding: 3px 8px; border-radius: 7px; color: var(--soft); font-size: 13px; }
+.portrait-more:hover { color: var(--ink); background: rgba(214, 224, 242, 0.075); }
+#side-know > .portrait-writes { margin: 0 0 4px; font-size: 14px; }
+#side-know .known-ask + .known-text { margin-bottom: 0; }

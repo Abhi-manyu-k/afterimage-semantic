@@ -1100,6 +1100,13 @@ class World:
             conn.execute("INSERT INTO world_links(figure_id, star_id, state) VALUES (?, ?, ?) ON CONFLICT(figure_id, star_id) DO UPDATE SET state=excluded.state",
                          (figure_id, star_id, "on" if on else "off"))
 
+    def set_line_aside(self, figure_id: str, key: str, aside: bool) -> None:
+        """A line that says nothing about somebody after all isn't shown as if it did."""
+        self.figure(figure_id)
+        with self.db.transaction() as conn:
+            conn.execute("INSERT INTO world_links(figure_id, star_id, state) VALUES (?, ?, ?) ON CONFLICT(figure_id, star_id) DO UPDATE SET state=excluded.state",
+                         (figure_id, f"line:{key}", "off" if aside else "on"))
+
     def add_figure(self, kind: str, name: str) -> str:
         name = " ".join(name.split())[:160]
         if kind not in KINDS or not name:

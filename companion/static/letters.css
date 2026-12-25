@@ -34,10 +34,11 @@ body:not([data-room="letters"]) #letters { display: none; }
 .sheet.unsent { opacity: 0.93; }
 .sheet.unsent::before { content: "never sent"; position: absolute; z-index: 1; right: 1.6em; bottom: 1.1em; font: italic 400 1.05em var(--serif); color: var(--faded); pointer-events: none; }
 
-.hand-pen { font-family: "La Belle Aurore", "Kalam", "Newsreader", cursive; }
-.hand-quick { font-family: "Nothing You Could Do", "Kalam", "Newsreader", cursive; }
-.hand-type { font-family: "Courier Prime", "Tiro Devanagari Hindi", ui-monospace, monospace; }
-.hand-print { font-family: var(--serif); }
+.hand-pen { --hand: "La Belle Aurore", "Kalam", "Newsreader", cursive; }
+.hand-quick { --hand: "Nothing You Could Do", "Kalam", "Newsreader", cursive; }
+.hand-type { --hand: "Courier Prime", "Tiro Devanagari Hindi", ui-monospace, monospace; }
+.hand-print { --hand: var(--serif); }
+:is(.hand-pen, .hand-quick, .hand-type, .hand-print) { font-family: var(--hand); }
 .sheet :is(.sheet-body, .sheet-where, .card-to p) { font-family: inherit; }
 .hand-pen .sheet-body { font-size: 1.56em; line-height: 1.55; }
 .hand-quick .sheet-body { font-size: 1.24em; line-height: 1.86; }

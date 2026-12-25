@@ -15,7 +15,7 @@ from typing import Any, Iterator
 from .config import DEFAULT_LLM_ENDPOINT, DEFAULT_PROJECT_NAME, get_data_dir, sanitize_project_name
 from .kept import Kept
 from .lent import Lent
-from .pages import name_of, read_when
+from .pages import name_of, read_when, worth_keeping
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS project_settings (
@@ -217,6 +217,7 @@ CREATE TABLE IF NOT EXISTS undo_log (
 
 CREATE INDEX IF NOT EXISTS idx_pieces_chapter ON pieces(chapter_id, piece_order);
 CREATE INDEX IF NOT EXISTS idx_revisions_piece ON piece_revisions(piece_id, revision_number);
+CREATE INDEX IF NOT EXISTS idx_revisions_when ON piece_revisions(created_at);
 CREATE INDEX IF NOT EXISTS idx_tracks_piece_ver ON playlist_tracks(piece_id, playlist_version, position);
 CREATE INDEX IF NOT EXISTS idx_claims_piece ON extracted_claims(piece_id);
 CREATE INDEX IF NOT EXISTS idx_evidence_piece ON learning_evidence(piece_id);
@@ -892,25 +893,34 @@ class CompanionDB:
     def _fold_autosave(
         conn: sqlite3.Connection, piece_id: str, prev_rev_id: str | None, new_rev_id: str, now: str
     ) -> None:
-        """Keep one autosave per five minutes, so history stays readable and the file stays small."""
+        """Keep one autosave per five minutes, so history stays readable and the file stays small. Whatever was there before a line or
+        more went is always kept, so that it can be put back."""
 
         def bucket(stamp: str) -> int:
             return int(datetime.fromisoformat(stamp).timestamp() // 300)
 
-        prev = conn.execute("SELECT * FROM piece_revisions WHERE revision_id=?", (prev_rev_id,)).fetchone()
-        if (
-            prev is None
-            or prev["checkpoint_type"] != "autosave"
-            or bucket(prev["created_at"]) != bucket(now)
-            or conn.execute("SELECT 1 FROM playlist_tracks WHERE revision_id=? LIMIT 1", (prev_rev_id,)).fetchone()
-        ):
+        def revision(revision_id: str | None) -> sqlite3.Row | None:
+            return conn.execute("SELECT * FROM piece_revisions WHERE revision_id=?", (revision_id,)).fetchone()
+
+        def passing(rev: sqlite3.Row | None) -> bool:
+            return (rev is not None and rev["checkpoint_type"] == "autosave" and bucket(rev["created_at"]) == bucket(now)
+                    and not conn.execute("SELECT 1 FROM playlist_tracks WHERE revision_id=? LIMIT 1", (rev["revision_id"],)).fetchone())
+
+        def fold(rev: sqlite3.Row, into: str) -> None:
+            conn.execute("UPDATE piece_revisions SET parent_revision_id=? WHERE revision_id=?", (rev["parent_revision_id"], into))
+            conn.execute("DELETE FROM piece_revisions WHERE revision_id=?", (rev["revision_id"],))
+            conn.execute("DELETE FROM embeddings WHERE revision_id=?", (rev["revision_id"],))
+
+        prev = revision(prev_rev_id)
+        if not passing(prev):
             return
-        conn.execute(
-            "UPDATE piece_revisions SET parent_revision_id=? WHERE revision_id=?",
-            (prev["parent_revision_id"], new_rev_id),
-        )
-        conn.execute("DELETE FROM piece_revisions WHERE revision_id=?", (prev_rev_id,))
-        conn.execute("DELETE FROM embeddings WHERE revision_id=?", (prev_rev_id,))
+        before = revision(prev["parent_revision_id"])
+        keep, still = worth_keeping(before["body"] if before is not None else None, prev["body"], revision(new_rev_id)["body"])
+        if not still and passing(before):
+            fold(before, prev["revision_id"])
+            prev = revision(prev_rev_id)
+        if not keep:
+            fold(prev, new_rev_id)
 
     def create_checkpoint(
         self,

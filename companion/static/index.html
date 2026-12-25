@@ -125,6 +125,8 @@
       <footer id="page-foot">
         <span id="page-count"></span>
         <span id="page-state" role="status"></span>
+        <button id="page-listen" class="foot-quiet hidden" type="button">Listen</button>
+        <button id="page-cut" class="foot-quiet hidden" type="button">What you cut</button>
         <button id="page-done" class="hidden" type="button">Finish the page <kbd data-keys="⌘↩"></kbd></button>
       </footer>
 
@@ -146,6 +148,7 @@
           <span id="postcard-echo-label"></span>
           <span id="postcard-echo-line" dir="auto"></span>
         </button>
+        <label id="postcard-tomorrow">For tomorrow<input id="postcard-note" type="text" dir="auto" autocomplete="off" maxlength="600" placeholder="Leave yourself a line to start from" /></label>
         <div class="postcard-actions">
           <span id="postcard-words"></span>
           <button id="postcard-return" class="button" type="button">Back to the page</button>
@@ -281,7 +284,7 @@
           <div id="letter-doors" class="hidden"><div id="doors-ask"></div><div id="doors-said" aria-live="polite"></div></div>
         </div>
       </div>
-      <footer id="letter-bar"><span id="letter-count"></span><span id="letter-state" role="status"></span><button id="letter-back" class="guide-button glass" type="button">Fold it away <kbd data-keys="⌘↩"></kbd></button></footer>
+      <footer id="letter-bar"><span id="letter-count"></span><span id="letter-state" role="status"></span><button id="letter-listen" class="foot-quiet" type="button">Listen</button><button id="letter-cut" class="foot-quiet" type="button">What you cut</button><button id="letter-note" class="foot-quiet" type="button">Note for tomorrow</button><button id="letter-back" class="guide-button glass" type="button">Fold it away <kbd data-keys="⌘↩"></kbd></button></footer>
       <aside id="letter-margin" aria-label="Companion" inert><button id="letter-margin-close" class="icon" type="button" aria-label="Close companion"><svg viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button><div id="letter-talk"></div><div id="book-talk" class="hidden"></div></aside>
       <aside id="letter-card" class="hidden" aria-label="What you've said"></aside>
       <div id="letters-found" class="hidden" role="status"></div>
@@ -567,11 +570,18 @@
     </section>
   </main>
 
-  <div id="revisions-drawer" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Earlier versions">
+  <div id="revisions-drawer" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="What you cut">
     <div class="modal-card">
-      <div class="modal-head"><h3>Earlier versions</h3><button id="btn-close-revisions" class="quiet-btn" type="button">Close</button></div>
+      <div class="modal-head"><h3>What you cut</h3><button id="btn-close-revisions" class="quiet-btn" type="button">Close</button></div>
       <div id="revisions-list" class="modal-body"></div>
     </div>
+  </div>
+
+  <div id="listen-bar" class="hidden" role="toolbar" aria-label="Reading aloud">
+    <button id="listen-play" class="button primary" type="button">Pause</button>
+    <label><span id="listen-who" dir="auto">Read by</span><select id="listen-voice"></select></label>
+    <select id="listen-pace" aria-label="How fast"><option value="0.8">Slower</option><option value="1">As people talk</option><option value="1.25">Faster</option></select>
+    <button id="listen-stop" class="button" type="button">Stop</button>
   </div>
 
   <dialog id="palette" aria-label="Find anything">

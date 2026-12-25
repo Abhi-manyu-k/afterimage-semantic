@@ -1,4 +1,4 @@
-# Afterimage Companion (v0.13.0) — UI & Engineering Handover
+# Afterimage Companion (v0.14.0) — UI & Engineering Handover
 
 A private, loopback-only writing companion built inside `companion/` with isolated dependencies, a zero-build frontend, and a standalone macOS `.app` launcher.
 
@@ -46,6 +46,9 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 | `static/js/world.js` | World: the names (left), the lines that put them together (middle), the guide with one question at a time, and the side panel. |
 | `static/js/graph.js` | World as a graph, in plain SVG. `settle()` places the names the same way every time from the same start, then stops: nothing is drawn unless something is moved. Where each name ended up, or was dragged to, is kept in `localStorage` for each book. Names settle before pages, so showing the pages moves nobody. |
 | `static/js/gather.js` | Bringing notes in. |
+| `static/js/note.js` | The line left for the next time: asked for, kept, and shown on its own piece. |
+| `static/js/versions.js` | “What you cut”, shared by Today, Pieces and Book. A line goes back in as if typed, so `⌘Z` takes it out again. |
+| `static/js/listen.js` | A page read aloud with the Mac's own voices (`speechSynthesis`, only those marked local). One sentence at a time, because WebKit loses the end of long ones and forgets to say when it is done: a watch moves on by itself. |
 | `static/js/paper.js` | A plain textarea plus a hidden twin that measures where characters sit. |
 | `static/js/talk.js` | The conversation with the local model, shared by every room, the box for looking things up, and the state of the model as it wakes. `TROUBLE` holds what is said for each way it can fail; `askFor` shows any single answer (an opening, a what-if) with the same waiting, Stop and Try again. |
 | `static/js/mornings.js`, `palette.js`, `settings.js`, `util.js` | As named. |
@@ -61,6 +64,8 @@ No bundler, Node toolchain, or build step is required. Edit files in `companion/
 - **Loose pieces are ordinary pieces.** They live in the open book with a few extra details in `letter_notes`, so everything in Book works on them. Loose ones sit in a last chapter that is left out of the reading order.
 - **The city says nothing.** It has no labels, nothing to click and nothing that moves except lamps. It is there to look at and forget.
 - **World asks, and shows its evidence.** One question is on screen, always with a way to pass. Two names are joined only by a line of the writer's own, and the line is what is shown (`World.threads`). Up to 0.9.0 this was a sky of stars and constellations; it was pretty and said nothing. The graph in 0.10.0 is the same threads in another shape: every line in it opens the sentences behind it.
+- **The two are described by their own lines.** What stands first in World about two correspondents is copied from the pages or counted in them (`portrait.py`). There are no adjectives of ours, no model, and nothing is a trait that the writer says isn't.
+- **Nothing cut is gone.** An earlier version is kept whenever a line's worth of words went, by what went and not by the length (`pages.lost`), so writing over a passage keeps it too.
 - **A page is called what it says.** Nothing asks for a title. `pages.called()` gives a page its title, its subject or its first sentence, and every list uses it. A letter is headed by its two people.
 - **The app opens as a page, not as a model.** Nothing of the companion starts before `⌘J` or a button that asks it something.
 
@@ -95,7 +100,7 @@ A Mac's Python is an app of its own, so Stage Manager showed its rocket even tho
 
 | File | Role |
 |---|---|
-| `companion/__init__.py` | Package version (`__version__ = "0.13.0"`). |
+| `companion/__init__.py` | Package version (`__version__ = "0.14.0"`). |
 | `companion/__main__.py` | CLI server entrypoint (`python3 -m companion --port 8765`). |
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
@@ -110,6 +115,8 @@ A Mac's Python is an app of its own, so Stage Manager showed its rocket even tho
 | `companion/world.py` | One book's world: scraps, figures, links and answers (`world_*` tables in the book's database), names found in the text, and `next_step()`, which picks the one thing to ask now. The questions are in `QUESTIONS`, with those about the writer's own sentences in `OWN_LINE`. `threads()` finds the lines that put two names together, and `TOGETHER` holds what is asked about them. Pages from Pieces are read where they are and never copied (`pieces()`, `on_page()`, `settle()`). `Again` finds notes that became a page: they share enough runs of three words, however much was rewritten since. The page counts, and the note only for whoever is no longer on it; nothing is deleted, and without the page the note counts again. |
 | `companion/world_api.py` | Routes for World and import, and what the model is asked there. Names from the model are kept only when they are verbatim in the notes. |
 | `companion/letters.py` | The Pieces room: every piece, two people if there are any, what is loose and what is placed, what to write next (`next_spark`), and what the companion is shown (`as_text`). |
+| `companion/portrait.py` | The two who write to each other: how each writes, and the lines that say what they are like, found by turns of phrase. A line keeps its key while its words stay the same; the key is the one the guide uses, so nothing is asked twice. |
+| `companion/cuts.py` | The lines that are no longer on a page, from the versions kept of it, and the exact place each goes back to. Reworded, moved and half-typed lines are left out. |
 | `companion/ends.py` | Loose ends: what the writer put off, turned away from, never said or stopped halfway, found by turns of phrase and never by a model. `of()` reads a text once and keeps the answer; `ASKS` holds the questions. `World.loose_ends()` collects them, `Letters.loose_ends()` leaves out what was followed (a piece with that `spark`) or left alone (`let_be`). World's guide, Pieces, the list behind “All … loose ends” and the blank morning page all use them. |
 | `companion/letters_api.py` | Routes for Pieces and the questions asked of the model there. Each question names the parts of the book it needs: small models mix things up when shown more. The id `all` is a conversation about every piece. |
 | `companion/ear.py` | How each person writes, by evidence for and against every word they use (the scoring from the root `memory.py`, in plain Python), and the closest passages to a piece. |
@@ -133,7 +140,7 @@ A Mac's Python is an app of its own, so Stage Manager showed its rocket even tho
 | `companion/io_formats.py` | Readable Markdown export (`reader` / `chronology`) and lossless JSON export/import preserving IDs, revisions, playlist duplicates/gaps/versions, uncertainty, privacy, dismissed pairs, and preference state. |
 | `companion/evaluation.py` | Generic acceptance evaluator reading external bundle + answer key outside DB, prompts, and indexes. |
 | `companion/mac/` | `launch_mac.py` (`pywebview` → chromeless Chromium app window → browser fallback, `--dry-run`), `build_mac_app.sh` (`.app` bundle builder), `install_mac.command` (one-click macOS installer), `get.sh` (the one-line install and update), `app_icon.svg` and `Afterimage.icns`, which is drawn from it: draw it again when the SVG changes. |
-| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (15: a model that is slow, refuses, dies or is interrupted, reading ahead, what is sent staying steady, and the copy before an update), `test_world.py` (28: World, import, model starting and stopping, using stand-ins), `test_letters.py` (26: Pieces, names and dates, voices, what the model is shown and how it is asked), `test_listener.py` (13: the listener and looking things up, with stand-ins for both) `test_ends.py` (12: loose ends), `test_steady.py` (11: what being quick must never cost), `test_performance.py` (7), `test_lean.py` (5: a model that takes no more memory than it needs), `test_m1_tuning.py` (21: what is done differently on an 8 GB Mac, when the model may rest, and the plain sky) and `test_launch.py` (21: the front door, keys pressed early, nothing kept going stale, words surviving a crash, opening under its own name on a stand-in Mac, and the sky's painter; the last needs Node and is skipped without it). |
+| `companion/tests/` | `test_companion.py` (21: manuscript, launcher, installer), `test_daily.py` (17: journal, companion, saving, access), `test_waiting.py` (15: a model that is slow, refuses, dies or is interrupted, reading ahead, what is sent staying steady, and the copy before an update), `test_world.py` (28: World, import, model starting and stopping, using stand-ins), `test_letters.py` (26: Pieces, names and dates, voices, what the model is shown and how it is asked), `test_listener.py` (13: the listener and looking things up, with stand-ins for both) `test_ends.py` (12: loose ends), `test_portrait.py` (11: the two in World), `test_tomorrow.py` (14: the note, what was cut, and an old journal opening unchanged), `test_steady.py` (11: what being quick must never cost), `test_performance.py` (7), `test_lean.py` (5: a model that takes no more memory than it needs), `test_m1_tuning.py` (21: what is done differently on an 8 GB Mac, when the model may rest, and the plain sky) and `test_launch.py` (21: the front door, keys pressed early, nothing kept going stale, words surviving a crash, opening under its own name on a stand-in Mac, and the sky's painter; the last needs Node and is skipped without it). |
 
 ---
 
@@ -145,14 +152,14 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 |---|---|
 | Health & Projects | `POST /api/awake` · `GET /api/health` · `GET /api/projects` · `POST /api/projects` · `POST /api/projects/{name}/select` |
 | Manuscript & Chapters | `GET /api/manuscript` · `POST /api/chapters` · `PATCH /api/chapters/{chapter_id}` · `DELETE /api/chapters/{chapter_id}` · `POST /api/chapters/reorder` |
-| Pieces, Revisions & Playlists | `POST /api/pieces` · `GET /api/pieces/{piece_id}` · `PATCH /api/pieces/{piece_id}` · `POST /api/pieces/{piece_id}/checkpoint` · `DELETE /api/pieces/{piece_id}` · `POST /api/pieces/{piece_id}/restore` · `POST /api/pieces/reorder` · `GET /api/pieces/{piece_id}/revisions` · `POST /api/pieces/{piece_id}/revisions/{revision_id}/restore` · `PUT /api/pieces/{piece_id}/playlist` |
+| Pieces, Revisions & Playlists | `POST /api/pieces` · `GET /api/pieces/{piece_id}` · `PATCH /api/pieces/{piece_id}` · `POST /api/pieces/{piece_id}/checkpoint` · `DELETE /api/pieces/{piece_id}` · `POST /api/pieces/{piece_id}/restore` · `POST /api/pieces/reorder` · `GET /api/pieces/{piece_id}/revisions` · `GET /api/pieces/{piece_id}/versions?all=` · `POST /api/pieces/{piece_id}/revisions/{revision_id}/restore` · `PUT /api/pieces/{piece_id}/playlist` |
 | Perspective & Replies | `POST /api/pieces/{piece_id}/perspective` · `POST /api/pieces/{piece_id}/reply-draft` · `POST /api/reply-drafts/{draft_id}/accept` · `POST /api/reply-drafts/{draft_id}/discard` |
 | Ambiguity & Discovery | `POST /api/pieces/{piece_id}/both-ways` · `POST /api/pieces/{piece_id}/surprise` · `POST /api/pieces/{piece_id}/surprise/blind-compare` · `POST /api/connections/{connection_id}/action` |
 | Learning & Local LLM | `GET /api/learning/preferences` · `PATCH /api/learning/settings` · `POST /api/llm/test` · `POST /api/learning/compare-wordings` · `POST /api/learning/preferences/{rule_id}/action` |
-| Daily pages | `GET /api/today/{day}` · `GET /api/days` · `PUT /api/days/{day}` · `GET /api/days/{day}/snapshots` · `POST /api/days/{day}/opening\|line\|echo\|to-book` |
+| Daily pages | `GET /api/today/{day}` · `GET /api/days` · `PUT /api/days/{day}` · `GET /api/days/{day}/snapshots` · `GET /api/note` · `POST /api/days/{day}/opening\|line\|echo\|to-book` |
 | Talk (NDJSON stream) | `POST\|DELETE /api/days/{day}/talk` · `GET\|POST\|DELETE /api/pieces/{piece_id}/talk` |
 | App | `GET /api/search?q=` · `GET\|PATCH /api/settings` · `GET /api/companion/discover` · `GET /api/companion` · `GET /api/companion/details` · `POST /api/companion/connect\|start\|wake\|fetch` · `POST /api/listener/fetch` · `POST /api/lookup` · `POST /api/save` · `POST /api/save/picture/{day}` |
-| World | `GET /api/world` · `POST /api/world/next\|stars\|figures\|answers\|scene\|ask\|whatif\|look\|names/dismiss` · `GET\|PATCH /api/world/stars/{id}` · `POST /api/world/stars/{id}/link` · `GET\|PATCH /api/world/figures/{id}` · `GET\|POST\|DELETE /api/world/figures/{id}/talk` (`story` is an id too) |
+| World | `GET /api/world` · `POST /api/world/next\|stars\|figures\|answers\|scene\|ask\|whatif\|look\|names/dismiss` · `GET\|PATCH /api/world/stars/{id}` · `POST /api/world/stars/{id}/link` · `GET\|PATCH /api/world/figures/{id}` · `POST /api/world/figures/{id}/lines` · `GET\|POST\|DELETE /api/world/figures/{id}/talk` (`story` is an id too) |
 | Pieces room | `GET /api/letters` · `POST /api/letters` · `POST /api/letters/begin\|spark` · `PATCH /api/letters/about` · `GET\|PATCH /api/letters/{id}` · `POST /api/letters/{id}/place\|loosen\|doors\|settle` · `GET /api/letters/{id}/known` · `GET\|POST\|DELETE /api/letters/{id}/talk` (`all` is an id too) |
 | Bringing notes in | `GET /api/gather/sources` · `POST /api/gather/list\|bring` |
 | Export, Import & Undo | `GET /api/export/markdown?order=reader\|chronology` · `GET /api/export/json` · `POST /api/import/json` · `POST /api/undo` |
@@ -178,7 +185,7 @@ All endpoints live strictly on `127.0.0.1` (default port `8765`).
 python3 -m venv companion/.venv
 companion/.venv/bin/pip install -r companion/requirements.txt
 
-# Run all 197 tests
+# Run all 222 tests
 PYTHONPATH=. companion/.venv/bin/python -m unittest discover -s companion/tests -v
 
 # Optional: native macOS Cocoa window & offline embeddings

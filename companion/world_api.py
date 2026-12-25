@@ -15,6 +15,7 @@ from .asking import told
 from .kept import unless_seen
 from .letters import Letters
 from .llm import LocalLLMClient
+from .portrait import portraits
 from .world import QUESTIONS, STORY, World, mentions
 
 if TYPE_CHECKING:
@@ -71,6 +72,11 @@ class FigureEdit(BaseModel):
     kind: Literal["person", "place", "thing", "law"] | None = None
     aliases: list[str] | None = Field(default=None, max_length=20)
     gone: bool | None = None
+
+
+class LineRequest(BaseModel):
+    key: str = Field(min_length=1, max_length=80)
+    aside: bool = True
 
 
 class AnswerRequest(BaseModel):
@@ -179,7 +185,7 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.get("/api/world")
     def state(request: Request) -> Response:
-        return unless_seen(request, ctx.db.kept, "world", lambda: {**world().state(), "letters": Letters(ctx.db).ready()})
+        return unless_seen(request, ctx.db.kept, "world", lambda: {**world().state(), "letters": Letters(ctx.db).ready(), "two": portraits(Letters(ctx.db), world())})
 
     @app.post("/api/world/next")
     def next_step(req: NextRequest) -> dict[str, Any]:
@@ -237,6 +243,11 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
             w.set_figure_gone(figure_id, req.gone)
         elif req.name is not None or req.kind is not None or req.aliases is not None:
             known(lambda: w.edit_figure(figure_id, req.name, req.kind, req.aliases))
+        return {"ok": True}
+
+    @app.post("/api/world/figures/{figure_id}/lines")
+    def set_line_aside(figure_id: str, req: LineRequest) -> dict[str, Any]:
+        known(lambda: world().set_line_aside(figure_id, req.key, req.aside))
         return {"ok": True}
 
     @app.post("/api/world/answers")

@@ -15,10 +15,13 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import __version__, hardware, keeper, muse
-from .door import day_for
+from .door import day_for, note_for
+from .door import today as today_is
+from .cuts import cut_from
 from .io_formats import export_lossless_json, export_readable_markdown
 from .journal import parse_day
 from .kept import unless_seen
+from .letters import Letters
 from .llm import chat_models, discover_servers
 from .lookup import look_up
 from .pages import name_of
@@ -34,6 +37,8 @@ class DayUpdate(BaseModel):
     body: str | None = None
     kept_line: str | None = None
     risen: bool | None = None
+    note: str | None = Field(default=None, max_length=2000)  # for tomorrow
+    note_piece: str | None = Field(default=None, max_length=80)
 
 
 class TalkRequest(BaseModel):
@@ -148,6 +153,13 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         checked(day)
         return journal.save_day(day, **req.model_dump())
 
+    @app.get("/api/note")
+    def note() -> dict[str, Any]:
+        """The one line left for the next time: what was left today, which can still be changed, and what is waiting from before."""
+        day = today_is()
+        left = journal.get_day(day)
+        return {"left": {"line": left["note"], "piece": left["note_piece"]}, "waiting": note_for(journal, ctx.db, Letters(ctx.db), day)}
+
     @app.get("/api/days")
     def days(request: Request) -> Response:
         return unless_seen(request, journal.kept, "days", every_day)
@@ -171,7 +183,8 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
     @app.get("/api/days/{day}/snapshots")
     def day_snapshots(day: str) -> dict[str, Any]:
         checked(day)
-        return {"snapshots": journal.snapshots(day)}
+        kept = journal.snapshots(day)
+        return {"cut": cut_from(journal.get_day(day)["body"], [(s["created_at"], s["body"]) for s in kept]), "snapshots": kept}
 
     @app.post("/api/days/{day}/opening")
     def day_opening(day: str, req: SkipRequest) -> dict[str, Any]:
@@ -222,6 +235,21 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
         if piece is None:
             raise HTTPException(status_code=404, detail="Piece not found.")
         return f"piece:{ctx.db.project_name}:{piece_id}", ctx.db.piece_searchable_text(piece)
+
+    @app.get("/api/pieces/{piece_id}/versions")
+    def versions(piece_id: str, all: bool = False) -> dict[str, Any]:
+        """What was cut from a piece, and how it read before. Versions that read the same are shown once, unless all of them are
+        asked for: then one counts by its details and its songs as well."""
+        piece = ctx.db.get_piece(piece_id, include_tracks=False)
+        if piece is None:
+            raise HTTPException(status_code=404, detail="That one isn't here any more.")
+        kept, last = [], None if all else (piece["body"],)
+        for r in ctx.db.list_revisions(piece_id):
+            this = (r["body"], r["metadata_json"], r["playlist_version"]) if all else (r["body"],)
+            if this != last and (all or r["body"].strip()):
+                kept.append({"id": r["revision_id"], "created_at": r["created_at"], "kind": r["checkpoint_type"], "words": len(r["body"].split()), "body": r["body"]})
+            last = this
+        return {"cut": cut_from(piece["body"], [(r["created_at"], r["body"]) for r in kept]), "snapshots": kept}
 
     @app.get("/api/pieces/{piece_id}/talk")
     def piece_messages(piece_id: str) -> dict[str, Any]:

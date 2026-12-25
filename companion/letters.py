@@ -260,11 +260,8 @@ class Letters:
             return None
         piece = self.piece(last["piece_id"])
         said = [s for s in (" ".join(s.split()) for s, _, _ in split_sentences_with_spans(piece["body"])) if len(s.split()) > 2]
-        kind = "page" if piece["form"] == "prose" else piece["form"]
-        whom = f" to {piece['to']}" if piece["to"] and piece["form"] not in ("prose", "note") else ""
         line = said[-1] if said else named(piece)
-        title = piece["title"] or piece["subject"]
-        return {"id": piece["id"], "at": last["at"], "line": line if len(line) <= 220 else "…" + line[-220:].split(" ", 1)[-1], "label": f"Carry on with “{title}”" if title else f"Carry on with your {kind}{whom}"}
+        return {"id": piece["id"], "at": last["at"], "line": line if len(line) <= 220 else "…" + line[-220:].split(" ", 1)[-1], "label": f"Carry on with {yours(piece)}"}
 
     def _note(self, piece_id: str, values: dict[str, str]) -> None:
         values = {k: v for k, v in values.items() if k in NOTES}
@@ -573,6 +570,15 @@ class Letters:
         for p in reversed([*placed, *reversed(loose)][-14:]):
             parts.append(describe(p, 260))
         return _fit(parts, limit)
+
+
+def yours(piece: dict[str, Any]) -> str:
+    """What to call a piece to whoever wrote it: its title, or "your letter to Idris"."""
+    title = piece["title"] or piece["subject"]
+    if title:
+        return f"“{title}”"
+    whom = f" to {piece['to']}" if piece["to"] and piece["form"] not in ("prose", "note") else ""
+    return f"your {'page' if piece['form'] == 'prose' else piece['form']}{whom}"
 
 
 def _fit(parts: list[str], limit: int) -> str:

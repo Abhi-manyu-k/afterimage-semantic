@@ -1,8 +1,11 @@
 // Pieces: write them loose, in any form and any order. Put them in order later, one easy question at a time.
+import { listenTo, stopListening } from "./listen.js";
+import { leaveNote, noteOn, readNote } from "./note.js";
 import { Paper } from "./paper.js";
 import { A_FORM, FORMS, firstWords, glimpse, grain, lattice, sheet, trackRow } from "./sheets.js";
 import { Talk, askFor, talks, wakeModel } from "./talk.js";
-import { $, api, attempt, countWords, esc, keepPlace, lastPlace, latest, send, showToast, slideOver, todayDate, unsaved, words } from "./util.js";
+import { $, api, attempt, countWords, keepPlace, lastPlace, latest, send, showToast, slideOver, todayDate, unsaved, words } from "./util.js";
+import { showVersions } from "./versions.js";
 
 const ARRIVED = {
   letter: [["unknown", "Nobody says if it arrived"], ["delivered", "It arrived"], ["delayed", "It came late"], ["lost", "It got lost"], ["unsent_draft", "It was never sent"]],
@@ -23,6 +26,7 @@ let piece = null; // the one being written
 let paper = null;
 let spark = null;
 let turn = 0;
+let note = null; // what they left themselves for the next time, and on which piece
 const prompts = new Map(); // piece id → what suggested it
 const signed = new Map(); // piece id → who it was between, while it is only a page
 
@@ -364,6 +368,7 @@ function rested(e) {
 }
 
 export async function openPiece(id) {
+  stopListening({ settle: false });
   await saveLetter();
   piece = find(id);
   if (!piece) { adopt(await latest("/api/letters")); piece = find(id); }
@@ -382,7 +387,7 @@ export async function openPiece(id) {
   const n = countWords(piece.body);
   $("letter-count").textContent = n ? words(n) : "";
   sky.setLight(0.42 + 0.6 * Math.min(1, n / 260), { seconds: 2 });
-  $("letter-prompt").textContent = prompts.get(id) || "";
+  $("letter-prompt").textContent = noteOn(note, id) || prompts.get(id) || "";
   const answers = piece.reply_to && find(piece.reply_to);
   $("letter-beside").replaceChildren(...(answers ? [el("p", { textContent: `${answers.from || "They"} wrote:` }), sheet(answers, "mini", room.people)] : []));
   $("letters").classList.toggle("answering", Boolean(answers));
@@ -396,14 +401,35 @@ export async function openPiece(id) {
   const at = (box.dataset.field === "body" ? lastPlace(id, box.value.length) : null) ?? box.value.length;
   box.focus({ preventScroll: true });
   box.setSelectionRange(at, at);
-  const down = box.dataset.field === "body" ? paper.caretTop() - innerHeight * 0.5 : 0;
+  // It opens at the line being written, unless something was left above the page to be read first.
+  const down = box.dataset.field === "body" && !noteOn(note, id) ? paper.caretTop() - innerHeight * 0.5 : 0;
   if (down > innerHeight * 0.22) $("letters-write").scrollTop = down;
+}
+
+// Hearing it, finding what was cut, and a line for tomorrow ---------------------
+
+const writing = () => view === "write" && piece && paper;
+export const pieceOpen = () => Boolean(writing());
+export const listenInLetters = () => listenTo({ paper, scroller: $("letters-write"), who: piece.from || "", seat: Math.max(0, room.people.findIndex((p) => p.name === piece.from)) });
+export async function versionsInLetters() {
+  await saveLetter();
+  await showVersions({ path: `/api/pieces/${piece.id}/versions`, paper, scroller: $("letters-write"), piece: (body) => write({ form: "prose", body }) });
+}
+/** On the piece being written, or for the page in general when none is. */
+export async function noteForTomorrow() {
+  const on = document.body.dataset.room === "letters" && writing() ? piece : null;
+  if (on) await saveLetter();
+  if (!await leaveNote(on?.id) || !on || piece !== on) return;
+  note = await readNote();
+  $("letter-prompt").textContent = noteOn(note, on.id) || prompts.get(on.id) || "";
+  paper.area.focus({ preventScroll: true });
 }
 
 const hollow = (p) => ![p.body, p.title, p.subject].some((s) => s?.trim()) && !p.tracks?.length;
 
 /** Put the page down. One nothing was written on is quietly thrown away. */
 async function putDown() {
+  stopListening({ settle: false });
   closeCard();
   rested();
   await saveLetter();
@@ -783,7 +809,9 @@ async function askCompanion() {
 // Coming and going ----------------------------------------------------------------
 
 export async function showLetters(id) {
-  adopt(await latest("/api/letters"));
+  const [state, left] = await Promise.all([latest("/api/letters"), readNote()]);
+  adopt(state);
+  note = left;
   if (!room.ready) { show("loose"); return; }
   if (id === "ends") { show("loose"); await nextSpark(); return showEnds(); }
   if (id === "new") { show("loose"); await nextSpark(); return write({ form: "prose" }); }
@@ -842,6 +870,9 @@ export function initLetters(deps) {
   $("begin-two").onclick = () => { $("letters-begin").classList.add("two"); $("begin-one").focus(); };
   $("pile-sort").onclick = $("tray-sort").onclick = () => attempt(() => sortLoose());
   $("letter-back").onclick = fold;
+  $("letter-listen").onclick = listenInLetters;
+  $("letter-cut").onclick = () => attempt(versionsInLetters);
+  $("letter-note").onclick = () => attempt(noteForTomorrow);
   $("letter-answer").onclick = () => attempt(() => answer(piece.id));
   $("letter-order").onclick = () => attempt(async () => {
     await saveLetter();
