@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import __version__, keeper, muse
+from . import __version__, hardware, keeper, muse
 from .door import day_for
 from .io_formats import export_lossless_json, export_readable_markdown
 from .journal import parse_day
@@ -40,6 +40,7 @@ class TalkRequest(BaseModel):
     ask: Literal["question", "avoiding", "alive", "mirror"] | None = None
     text: str = Field(default="", max_length=8000)
     shown: str = Field(default="", max_length=400)
+    ahead: bool = False  # nothing is asked yet, only read
 
 
 class SkipRequest(BaseModel):
@@ -49,7 +50,7 @@ class SkipRequest(BaseModel):
 class AppSettingsUpdate(BaseModel):
     goal: int | None = Field(default=None, ge=10, le=20000)
     light: Literal["sunrise", "day", "night"] | None = None
-    horizon: Literal["city", "hills"] | None = None
+    horizon: Literal["city", "hills", "plain"] | None = None
     face: Literal["serif", "sans", "mono"] | None = None
     size: int | None = Field(default=None, ge=15, le=34)
     llm_with_app: bool | None = None
@@ -133,6 +134,8 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
             "models": chat_models((status or {}).get("models", [])),
             "waking": {**now, "seconds": round(time.time() - now["since"])} if now["state"] in ("starting", "loading", "failed") else None,
             "small": ctx.small,
+            "pressure": hardware.memory_pressure(),
+            "apple_silicon": hardware.is_apple_silicon(),
             "lighter": keeper.LIGHTER,
         }
 
@@ -191,14 +194,14 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
     def stream(scope: str, page: str, req: TalkRequest) -> StreamingResponse:
         llm = ctx.active_llm()
         ask = muse.ASKS[req.ask] if req.ask else req.text.strip()
-        if not ask:
+        if not ask and not req.ahead:
             raise HTTPException(status_code=400, detail="Say something first.")
 
         def lines() -> Any:
             if llm is None:
                 yield json.dumps({"error": "not_connected"}) + "\n"
                 return
-            for event in muse.talk(journal, llm, scope, page, ask, req.shown.strip() or None, may_look=not req.ask):
+            for event in muse.talk(journal, llm, scope, page, ask, req.shown.strip() or None, may_look=not req.ask, ahead=req.ahead):
                 yield json.dumps(event, ensure_ascii=False) + "\n"
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")
@@ -288,10 +291,17 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.post("/api/companion/wake")
     def wake() -> dict[str, Any]:
-        """Somebody is about to ask something: bring the model in now, while they think of what."""
+        """Somebody is about to ask something, or is typing it: bring the model in now, and keep it while they think of what."""
+        if ctx.llm.hold:
+            ctx.keep_model()
         if ctx.active_llm() is not None and not ctx.keeper.awake(ctx.llm.endpoint, ctx.llm.preferred_model):
             ctx.wake_model()
         return {"model": model_state()}
+
+    @app.post("/api/companion/rest")
+    def rest() -> dict[str, Any]:
+        rested = ctx.rest_model()
+        return {"model": model_state(), "rested": rested}
 
     @app.get("/api/companion/details")
     def details() -> dict[str, str]:

@@ -93,6 +93,7 @@ class WorldTalkRequest(BaseModel):
     ask: Literal["unknown", "clash", "whatif", "scene"] | None = None
     text: str = Field(default="", max_length=20_000)
     shown: str = Field(default="", max_length=20_000)
+    ahead: bool = False  # nothing is asked yet, only read
 
 
 class SceneRequest(BaseModel):
@@ -305,14 +306,14 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
         llm = ctx.active_llm()
         page = known(lambda: world().as_text(figure_id))
         said = ASKS[req.ask] if req.ask else req.text.strip()
-        if not said:
+        if not said and not req.ahead:
             raise HTTPException(status_code=400, detail="Say something first.")
 
         def lines() -> Any:
             if llm is None:
                 yield json.dumps({"error": "not_connected"}) + "\n"
                 return
-            for event in muse.talk(ctx.journal, llm, scope(figure_id), page, said, req.shown.strip() or None, system=SYSTEM_PROMPT, may_look=not req.ask):
+            for event in muse.talk(ctx.journal, llm, scope(figure_id), page, said, req.shown.strip() or None, system=SYSTEM_PROMPT, may_look=not req.ask, ahead=req.ahead):
                 yield json.dumps(event, ensure_ascii=False) + "\n"
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")

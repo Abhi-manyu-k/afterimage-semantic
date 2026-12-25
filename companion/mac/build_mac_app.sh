@@ -43,9 +43,9 @@ cat > "$OUTPUT_APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.12.0</string>
+  <string>0.13.0</string>
   <key>CFBundleVersion</key>
-  <string>0.12.0</string>
+  <string>0.13.0</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSAppleEventsUsageDescription</key>
@@ -115,6 +115,12 @@ else
 fi
 
 export PYTHONPATH="\$REPO_ROOT:\${PYTHONPATH:-}"
+if [[ "\$(uname -m)" == "arm64" ]]; then
+  P_CORES="\$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || echo 4)"
+  export VECLIB_MAXIMUM_THREADS="\${VECLIB_MAXIMUM_THREADS:-\$P_CORES}"
+  export OPENBLAS_NUM_THREADS="\${OPENBLAS_NUM_THREADS:-\$P_CORES}"
+  export OMP_NUM_THREADS="\${OMP_NUM_THREADS:-\$P_CORES}"
+fi
 
 # Open under Afterimage's own name and picture where that works. The app takes the mark away once its page is up; if the mark is
 # still there the next time, that way didn't get as far as a page, and the app opens as plain Python instead.

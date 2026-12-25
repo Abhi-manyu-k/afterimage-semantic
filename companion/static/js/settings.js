@@ -1,4 +1,4 @@
-import { adoptModel, connectModel, copy } from "./talk.js";
+import { adoptModel, connectModel, copy, refreshModel, restModel } from "./talk.js";
 import { $, api, attempt, saveFile, send } from "./util.js";
 import { useSettings } from "./today.js";
 
@@ -16,17 +16,22 @@ export function applyType(next) {
 
 function showModel(model) {
   $("model-off").classList.toggle("hidden", !model.enabled);
+  $("model-rest").classList.toggle("hidden", !model.enabled || !model.ready || settings.llm_with_app === false); // only what Afterimage woke can it put to rest
   $("model-endpoint").value = model.endpoint;
   $("model-with-app").classList.toggle("hidden", !model.enabled);
   const failed = model.waking?.state === "failed";
-  $("model-status").textContent = !model.enabled
+  let text = !model.enabled
     ? "Off. Connect a model running on this Mac to ask it about your pages. Your writing never leaves this computer."
     : failed && model.waking.why === "memory" ? `${model.model} needs more memory than this Mac has free. Close a big app and try again, or use a lighter companion.`
     : model.ready
-      ? `Reading with ${model.model}, on this Mac.${model.small ? " It loads when you open it, and gives the memory back ten minutes after you stop." : ""}`
+      ? `Reading with ${model.model}, on this Mac.${model.small ? " It loads when you open it, and gives the memory back ten minutes after you stop, or sooner if this Mac runs out." : ""}`
       : ["starting", "loading"].includes(model.waking?.state) ? `Waking ${model.waking.name}…`
         : settings.llm_with_app !== false ? `Resting. ${model.model || "Your model"} wakes when you open your companion, and not before.`
           : model.reachable ? "Your model app is open, but no model is loaded in it." : "Your model isn't running. Open LM Studio or Ollama to wake it.";
+  if (model.small && model.pressure >= 2 && model.enabled) {
+    text += " This Mac is short of memory right now — resting the companion or using Plain sky helps.";
+  }
+  $("model-status").textContent = text;
 }
 
 const connect = (values) => attempt(async () => {
@@ -206,10 +211,12 @@ export function initSettings() {
       const { settings: next } = await send("PATCH", "/api/settings", { [key]: value });
       applyType(next);
       useSettings(next);
+      if (key === "llm_with_app") showModel(await refreshModel());
     });
   });
   $("model-look").onclick = look;
   $("model-lighter").onclick = lighter;
+  $("model-rest").onclick = () => attempt(async () => { showModel(await restModel()); });
   $("model-details").onclick = () => attempt(async () => copy((await api("/api/companion/details")).text));
   $("listener-get").onclick = getListener;
   $("model-off").onclick = () => connect({ enabled: false });

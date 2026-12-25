@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import urlsplit
 
-from .config import validate_loopback_url
+from .config import WORDS_ONLY, validate_loopback_url
 
 WAKE_SECONDS = 60
 # A model that nearly fills the computer can take minutes to come in from disk. Giving up on it early means it never comes
@@ -42,6 +42,13 @@ SUITS = (
 )
 # Half the size, and quicker to wake and to answer. It reads less closely, so it is offered only when the other is too much.
 LIGHTER = {"model": "qwen3.5:2b-q4_K_M", "name": "Qwen 3.5 2B", "size_gb": 1.9}
+# Left alone, Ollama keeps what it made of every conversation it has seen. Its first engine holds up to 8 GB of them in memory,
+# and up to 32 places to go back to in the one it is having. Its newer one, for Macs, also writes them to a folder of its own.
+# None of it changes what the companion says. So nothing the writer wrote is left lying about on any computer, and a small one
+# gets the memory back. (What it has read could be noted down in half the space with OLLAMA_KV_CACHE_TYPE. That does change
+# what it says, and gains 0.06 GB with Qwen 3.5 4B, so it is left alone.)
+UNKEPT = {"OLLAMA_KV_CACHE_DISK_SIZE": "0"}
+FRUGAL = {"LLAMA_ARG_CACHE_RAM": "0", "LLAMA_ARG_CTX_CHECKPOINTS": "6", "OLLAMA_KV_CACHE_POLICY": "lean", "OLLAMA_MAX_QUEUE": "2"}
 
 
 def _first(*paths: str) -> str:
@@ -111,11 +118,11 @@ def app_for(endpoint: str) -> dict[str, str] | None:
     return next((a for a in installed() if urlsplit(a["endpoint"]).port == port), None)
 
 
-def _call(url: str, body: dict[str, Any] | None = None, timeout: float = 3.0) -> Any:
+def _call(url: str, body: dict[str, Any] | None = None, timeout: float = 3.0, method: str | None = None) -> Any:
     from .llm import _open
 
     data = None if body is None else json.dumps(body).encode()
-    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method=method)
     try:
         with _open(request, timeout=timeout) as reply:
             return json.loads(reply.read().decode("utf-8", errors="replace") or "{}")
@@ -156,6 +163,75 @@ def _loaded(kind: str, endpoint: str) -> set[str] | None:
         return None
 
 
+def _twin(model: str) -> str:
+    return WORDS_ONLY + model.removesuffix(":latest").replace("/", "-")
+
+
+def _held(names: set[str], model: str) -> str:
+    """What a model is called where it is in memory: by its own name, or by its twin's. Nothing when it isn't there."""
+    return next((n for one in (model, _twin(model)) for n in names if _same(one, n)), "")
+
+
+def words_only(root: str, model: str) -> str:
+    """The name to load a model by, so that it takes no more memory than it needs.
+
+    Many models have a second file that looks at pictures. It is held in memory (0.7 GB for Qwen 3.5 4B) whether or not there
+    are any, and Afterimage only ever sends words. So Ollama is asked for a twin: another entry for the first file, which is
+    already here. Nothing is downloaded or copied, and the writer's own model stays as it was. The twin is only used when it
+    is the same in everything that decides what it says. In any doubt, and with any other model app, this is the model itself."""
+    twin = _twin(model)
+
+    def look(name: str) -> dict[str, Any]:
+        return _call(f"{root}/api/show", {"model": name}, timeout=10)
+
+    def files(it: dict[str, Any]) -> list[str]:
+        return re.findall(r"^FROM .*sha256-([0-9a-f]{64})\s*$", it["modelfile"], re.MULTILINE)
+
+    def ways(it: dict[str, Any]) -> list[Any]:
+        return [*(it.get(k) or "" for k in ("template", "system", "renderer", "parser")), sorted(line.split(None, 1) for line in (it.get("parameters") or "").splitlines())]
+
+    try:
+        listed = {m["name"] for m in _call(f"{root}/api/tags", timeout=10)["models"]}
+        for old in listed:  # a twin whose model was taken away would keep that file on the disk
+            if old.startswith(WORDS_ONLY) and not any(_same(old, _twin(m)) for m in listed if not m.startswith(WORDS_ONLY)):
+                _call(f"{root}/api/delete", {"model": old}, timeout=10, method="DELETE")
+        whole = look(model)
+        more = whole.get("messages") or re.search(r"^(?:ADAPTER|DRAFT) ", whole["modelfile"], re.MULTILINE)
+        if more or not whole.get("projector_info") or len(files(whole)) != 2:
+            return model
+
+        def alike() -> bool:
+            if not any(_same(twin, name) for name in listed):
+                return False
+            it = look(twin)
+            return files(it) == files(whole)[:1] and ways(it) == ways(whole)
+
+        if alike():
+            return twin
+        settings: dict[str, Any] = {}
+        for line in (whole.get("parameters") or "").splitlines():
+            name, value = line.split(None, 1)
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass  # a word without quotes
+            settings[name] = [*settings.get(name, []), value] if name == "stop" else value
+        asked = {
+            "model": twin, "files": {"words.gguf": f"sha256:{files(whole)[0]}"}, "parameters": settings, "stream": False,
+            # A template that comes with the file comes with the twin as well.
+            "template": "" if whole.get("template_source") == "gguf_chat_template" else whole.get("template"),
+            **{k: whole.get(k) for k in ("system", "renderer", "parser")},
+        }
+        _call(f"{root}/api/create", {k: v for k, v in asked.items() if v not in (None, "", {})}, timeout=60)
+        listed.add(twin)
+        if alike():
+            return twin
+        _call(f"{root}/api/delete", {"model": twin}, timeout=10, method="DELETE")
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return model
+
+
 class _Helper:
     """Runs inside the helper process. Orders are carried out one at a time, in the order they came."""
 
@@ -165,6 +241,7 @@ class _Helper:
         self.lock = threading.Lock()
         self.leaving = False
         self.order = 0
+        self.called = ""  # what the model was loaded as
         self.log: Any = subprocess.DEVNULL
 
     def say(self, state: str, **more: Any) -> None:
@@ -180,30 +257,42 @@ class _Helper:
         except (OSError, subprocess.TimeoutExpired):
             return False
 
-    def wake(self, app: dict[str, str], endpoint: str, model: str, reads: int = 0, keep: str = "2h") -> None:
+    def wake(self, app: dict[str, str], endpoint: str, model: str, reads: int = 0, keep: str = "2h", small_mem: bool = False) -> None:
         with self.lock:
-            name = app["name"]
+            name, self.called = app["name"], ""
             if not _answers(endpoint):
                 self.say("starting", name=name)
-                if not self.start(app, endpoint):
+                if not self.start(app, endpoint, reads=reads, small_mem=small_mem):
                     self.say("failed", name=name, why="no_server", detail=f"{name} didn't start.")
                     return
             if model and not self.leaving:
                 self.say("loading", name=name, model=model)
-                trouble = self.warm(app, endpoint, model, reads, keep)
+                trouble = self.warm(app, endpoint, model, reads, keep, small_mem)
                 if trouble:
                     self.say("failed", name=name, model=model, **trouble)
                     return
-            self.say("ready", name=name, model=model)
+            self.say("ready", name=name, model=model, called=self.called or model)
 
-    def start(self, app: dict[str, str], endpoint: str) -> bool:
+    def start(self, app: dict[str, str], endpoint: str, reads: int = 0, small_mem: bool = False) -> bool:
         port = str(urlsplit(endpoint).port)
         if app["id"] == "ollama":
+            from .llm import READS
+
+            env = {
+                # One model at a time, and nothing kept for a second conversation: this may be a small computer.
+                "OLLAMA_NUM_PARALLEL": "1",
+                "OLLAMA_MAX_LOADED_MODELS": "1",
+                "OLLAMA_FLASH_ATTENTION": "1",
+                "OLLAMA_CONTEXT_LENGTH": str(reads or READS),
+                "OLLAMA_LOAD_TIMEOUT": f"{LOAD_SECONDS}s",
+                **UNKEPT,
+                **(FRUGAL if small_mem else {}),
+                **os.environ,
+                "OLLAMA_HOST": f"127.0.0.1:{port}",
+            }
             self.server = subprocess.Popen(
                 [app["program"], "serve"],
-                # One model at a time, and nothing kept for a second conversation: this may be a small computer.
-                env={"OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1", "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_LOAD_TIMEOUT": f"{LOAD_SECONDS}s",
-                     **os.environ, "OLLAMA_HOST": f"127.0.0.1:{port}"},
+                env=env,
                 stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
             )
             self.undo.append(self.stop_server)
@@ -243,23 +332,26 @@ class _Helper:
         except subprocess.TimeoutExpired:
             self.server.kill()
 
-    def warm(self, app: dict[str, str], endpoint: str, model: str, reads: int = 0, keep: str = "2h") -> dict[str, str]:
+    def warm(self, app: dict[str, str], endpoint: str, model: str, reads: int = 0, keep: str = "2h", small_mem: bool = False) -> dict[str, str]:
         """Put the model in memory now, so the first question isn't the slow one. Returns what went wrong, if anything did."""
         before = _loaded(app["id"], endpoint)
-        if before is not None and any(_same(model, m) for m in before):
+        self.called = _held(before or set(), model)
+        if self.called:
             return {}
-        from .llm import READS, reason, why
+        from .llm import READS, loading, reason, why
 
         reads = reads or READS
         root = endpoint.removesuffix("/v1")
+        self.called = words_only(root, model) if small_mem and app["id"] == "ollama" else model
+        called = self.called
         if before is not None:  # If the app won't say what was loaded, leave its memory alone at the end.
             if app["id"] == "ollama":
-                self.undo.append(lambda: _call(f"{root}/api/generate", {"model": model, "keep_alive": 0}, timeout=10))
+                self.undo.append(lambda: _call(f"{root}/api/generate", {"model": called, "keep_alive": 0}, timeout=10))
             else:
                 self.undo.append(lambda: self.run(app["program"], "unload", model, timeout=15))
         try:
             if app["id"] == "ollama":
-                _call(f"{root}/api/generate", {"model": model, "keep_alive": keep, "options": {"num_ctx": reads}}, timeout=LOAD_SECONDS)
+                _call(f"{root}/api/generate", {"model": called, "keep_alive": keep, "options": loading(reads, small_mem)}, timeout=LOAD_SECONDS)
             elif not self.run(app["program"], "load", model, "--context-length", str(reads), "--yes", timeout=LOAD_SECONDS):
                 _call(f"{endpoint}/chat/completions", {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "Hello"}]}, timeout=LOAD_SECONDS)
         except urllib.error.HTTPError as exc:
@@ -295,7 +387,7 @@ class _Helper:
                 order = waiting.get()
                 self.order = order.get("order", 0)
                 if order["do"] == "wake":
-                    self.wake(order["app"], order["endpoint"], order["model"], order.get("reads", 0), order.get("keep", "2h"))
+                    self.wake(order["app"], order["endpoint"], order["model"], order.get("reads", 0), order.get("keep", "2h"), order.get("small_mem", False))
                 elif order["do"] == "rest":
                     with self.lock:
                         self.rest()
@@ -322,11 +414,17 @@ class ModelKeeper:
         self.now: dict[str, Any] = {"state": "idle"}
         self.log = folder / "model.log" if folder else None
         self.reads, self.keep = 0, "2h"
+        self.called: dict[str, str] = {}  # what each model was loaded as, where that isn't its own name
+        self.small = small()
+        self.last_used = 0.0
         self.story: deque[str] = deque(maxlen=40)  # what happened and when, for when something has to be found out
         self.order = 0
         self.wanted: tuple[str, str] | None = None
         self.lock = threading.RLock()
         self._changed = threading.Condition(self.lock)
+
+    def touch(self) -> None:
+        self.last_used = time.monotonic()
 
     def _became(self, now: dict[str, Any]) -> None:
         with self.lock:
@@ -335,7 +433,7 @@ class ModelKeeper:
             self.now = now
             self._changed.notify_all()
         if changed:
-            self.story.append(f"{time.strftime('%H:%M:%S')} {now['state']} {now.get('model') or now.get('name', '')} {now.get('detail', '')}".rstrip())
+            self.story.append(f"{time.strftime('%H:%M:%S')} {now['state']} {now.get('called') or now.get('model') or now.get('name', '')} {now.get('detail', '')}".rstrip())
 
     def busy(self) -> bool:
         return self.now["state"] in ("starting", "loading")
@@ -368,6 +466,8 @@ class ModelKeeper:
                 now = json.loads(line)
             except ValueError:
                 continue
+            if now.get("called") and now.get("model"):
+                self.called[now["model"]] = now["called"]
             if now.get("order") == self.order:  # what an overtaken order did is old news
                 self._became(now)
         if helper is self.helper and self.busy():
@@ -380,13 +480,14 @@ class ModelKeeper:
         if app is None:
             return False
         with self.lock:
+            self.last_used = time.monotonic()
             if self.busy() and self.wanted == (endpoint, model):
                 return True
             self.wanted = (endpoint, model)
             self.order += 1
             self._became({"state": "starting", "name": app["name"], "model": model})
             try:
-                self._tell(do="wake", order=self.order, app=app, endpoint=validate_loopback_url(endpoint), model=model, reads=self.reads, keep=self.keep)
+                self._tell(do="wake", order=self.order, app=app, endpoint=validate_loopback_url(endpoint), model=model, reads=self.reads, keep=self.keep, small_mem=self.small)
             except OSError as exc:
                 self._became({"state": "failed", "name": app["name"], "why": "failed", "detail": f"Afterimage couldn't start its helper ({exc.__class__.__name__})."})
         return True
@@ -395,7 +496,11 @@ class ModelKeeper:
         """Whether the model is in memory now. It may have been let go since it was last asked anything."""
         app = app_for(endpoint)
         held = _loaded(app["id"], endpoint) if app and self.now["state"] == "ready" else None
-        return held is not None and (not model or any(_same(model, m) for m in held))
+        return held is not None and (not model or bool(_held(held, model)))
+
+    def name_of(self, model: str) -> str:
+        """What to call a model when asking it something."""
+        return self.called.get(model) or self.called.get(model.removesuffix(":latest")) or model
 
     def until_ready(self, endpoint: str, model: str) -> Iterator[dict[str, Any]]:
         """Wake the model if it is asleep, and say every second how that is going. Ends when it can be asked something."""
@@ -403,7 +508,9 @@ class ModelKeeper:
         if app is None:
             return
         held = _loaded(app["id"], endpoint)
-        if held is not None and (not model or any(_same(model, m) for m in held)):
+        if held is not None and (not model or _held(held, model)):
+            if model:
+                self.called[model] = _held(held, model)
             if not self.busy():
                 self._became({"state": "ready", "name": app["name"], "model": model})
             return

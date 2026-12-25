@@ -306,10 +306,13 @@ def _later(years: float) -> str:
 class CompanionDB:
     """Thread-safe SQLite manager for a single writing project. Its connections are lent for one call at a time."""
 
-    def __init__(self, project_name: str = DEFAULT_PROJECT_NAME, data_dir: Path | None = None):
+    def __init__(self, project_name: str = DEFAULT_PROJECT_NAME, data_dir: Path | None = None, small_mem: bool | None = None):
+        from . import keeper
+
         self.data_dir = get_data_dir(data_dir)
         self.project_name = sanitize_project_name(project_name)
         self.db_path = project_db_path(self.project_name, self.data_dir)
+        self._small_mem = keeper.small() if small_mem is None else bool(small_mem)
         self._local = threading.local()
         self._lent = Lent(self._connect)
         self.kept = Kept(self._open_watch)
@@ -327,10 +330,19 @@ class CompanionDB:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA synchronous=FULL")  # every save is on the disk itself before it counts as saved
-        conn.execute("PRAGMA cache_size=-16384")
-        conn.execute("PRAGMA temp_store=MEMORY")
-        conn.execute("PRAGMA mmap_size=134217728")
+        if self._small_mem:
+            conn.execute("PRAGMA cache_size=-4096")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA mmap_size=16777216")
+        else:
+            conn.execute("PRAGMA cache_size=-16384")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA mmap_size=134217728")
         return conn
+
+    def shrink_memory(self) -> None:
+        """Ask SQLite to give back what its waiting connections remember of the pages they read."""
+        self._lent.shrink()
 
     def make(self, schema: str) -> None:
         """Tables another part of the app needs. Looked at once for each book that is opened."""

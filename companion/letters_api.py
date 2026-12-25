@@ -106,6 +106,7 @@ class Talk(BaseModel):
     ask: Literal["unsaid", "alive", "voice", "reader", "drift", "next", "back", "missing", "together"] | None = None
     text: str = Field(default="", max_length=20_000)
     shown: str = Field(default="", max_length=20_000)
+    ahead: bool = False  # nothing is asked yet, only read
 
 
 ALL = "all"  # the conversation about every piece at once
@@ -304,14 +305,14 @@ def add_letter_routes(app: FastAPI, ctx: "AppContext") -> None:
         if piece_id == ALL and not any(room.pieces()):
             raise HTTPException(status_code=409, detail="Write one thing first, so your companion has something to go on.")
         page, said = known(lambda: question(room, piece_id, req.ask) if req.ask else (room.about_all(text) if piece_id == ALL else room.as_text(piece_id), text))
-        if not said:
+        if not said and not req.ahead:
             raise HTTPException(status_code=400, detail="Say something first.")
 
         def lines() -> Any:
             if llm is None:
                 yield json.dumps({"error": "not_connected"}) + "\n"
                 return
-            for event in muse.talk(ctx.journal, llm, f"piece:{ctx.db.project_name}:{piece_id}", page, said, req.shown.strip() or None, system=SYSTEM_PROMPT, may_look=not req.ask):
+            for event in muse.talk(ctx.journal, llm, f"piece:{ctx.db.project_name}:{piece_id}", page, said, req.shown.strip() or None, system=SYSTEM_PROMPT, may_look=not req.ask, ahead=req.ahead):
                 yield json.dumps(event, ensure_ascii=False) + "\n"
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")

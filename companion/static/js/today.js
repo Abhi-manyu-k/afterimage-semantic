@@ -326,7 +326,7 @@ export function setMargin(open) {
   slideOver(["page"], () => document.body.classList.toggle("margin-open", open));
   $("margin").inert = !open;
   $("btn-companion").setAttribute("aria-expanded", String(open));
-  if (open && document.body.dataset.model !== "off") { talk.input.focus({ preventScroll: true }); wakeModel(); }
+  if (open && document.body.dataset.model !== "off") { talk.input.focus({ preventScroll: true }); talk.readAhead(wakeModel()); }
   else if (!open) { talk?.stop(); focusPage(); }
 }
 export const toggleMargin = () => setMargin(!document.body.classList.contains("margin-open"));

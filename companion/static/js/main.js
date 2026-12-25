@@ -3,7 +3,7 @@ import { foldLetter, initLetters, leaveLetters, lettersKey, saveLetter, showLett
 import { initMornings, showMornings } from "./mornings.js";
 import { initPalette, openPalette } from "./palette.js";
 import { applyType, initSettings, openSettings } from "./settings.js";
-import { LiveSky, setPlace } from "./sky.js";
+import { LiveSky, setPlace, setSmall } from "./sky.js";
 import { refreshModel } from "./talk.js";
 import { escapeWorld, initWorld, leaveWorld, saveKnown, seeWorld, showWorld, talkInWorld } from "./world.js";
 import { openGather } from "./gather.js";
@@ -118,7 +118,9 @@ initPalette({ list: commands, goTo });
 await attempt(async () => {
   // Today's page came with everything it needs. Any other way in has to ask.
   const given = room() === "today" && document.body.classList.contains("here") && JSON.parse($("given").textContent);
-  const { settings } = given || await api("/api/settings");
+  const got = given || await api("/api/settings");
+  const { settings } = got;
+  if (given?.small || got.model?.small) { setSmall(true); sky.setSmall(true); }
   light = settings.light;
   setPlace(settings.horizon);
   applyType(settings);
@@ -132,7 +134,10 @@ await attempt(async () => {
 });
 if (!document.body.classList.contains("here")) await Promise.race([document.fonts?.ready, new Promise((ok) => setTimeout(ok, 500))]); // so that no word changes shape once it's there
 document.body.classList.add("ready");
-attempt(refreshModel);
+attempt(async () => {
+  const model = await refreshModel();
+  if (model?.small) { setSmall(true); sky.setSmall(true); }
+});
 document.querySelector('[data-setting="light"]').addEventListener("click", (e) => {
   if (e.target.value) { light = e.target.value; setTimeout(roomLight, 60); }
 });

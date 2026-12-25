@@ -137,7 +137,7 @@ body:is([data-room="today"], [data-room="world"], [data-room="letters"]) { backg
 
 /* The margin, where the companion speaks */
 #margin { position: absolute; inset: 0 0 0 auto; width: min(380px, 92vw); padding: calc(var(--bar) + 8px) 24px 18px; background: var(--glass); transform: translateX(102%); visibility: hidden; transition: transform 0.26s var(--ease), visibility 0.26s; }
-.margin-open #margin { transform: none; visibility: visible; }
+.margin-open #margin { transform: none; visibility: visible; transition: transform 0.26s var(--ease); } /* there at once, or it could not take the cursor */
 .margin-open #page-scroll, .margin-open #page-foot { right: min(380px, 92vw); }
 #margin-close { position: absolute; right: 14px; bottom: auto; top: calc(var(--bar) + 2px); z-index: 2; }
 #margin-talk { height: 100%; }
