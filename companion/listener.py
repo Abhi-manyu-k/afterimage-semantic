@@ -25,13 +25,14 @@ import urllib.request
 import weakref
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator, Sequence
+from typing import Any, Callable, Iterator, Sequence
 
 try:
     import numpy as np
 except ImportError:  # the app is whole without it
     np = None  # type: ignore[assignment]
 
+from . import hardware
 from .lookup import trusted
 
 LAYER = 24
@@ -128,9 +129,15 @@ class Small:
 
     WIDTH, HEADS, SHARED, THETA, EPS = 576, 9, 3, 100_000.0, 1e-5
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, small_mem: bool = False):
         self.file = path.open("rb")
         self.data = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ)
+        self._small_mem = small_mem
+        if hasattr(self.data, "madvise") and hasattr(mmap, "MADV_SEQUENTIAL"):
+            try:
+                self.data.madvise(mmap.MADV_SEQUENTIAL)
+            except OSError:
+                pass
         size = struct.unpack("<Q", self.data[:8])[0]
         self.where = json.loads(self.data[8:8 + size])
         self.base = 8 + size
@@ -227,15 +234,33 @@ class Small:
             gate /= sig
             gate *= y @ self.tensor(at + "mlp.up_proj.weight").T
             x += gate @ self.tensor(at + "mlp.down_proj.weight").T
-        return _unit((_unit(x) * mask).sum(1))
+            del q, k, v, q_rot, k_rot, v_bc, look, gate, sig, y
+        result = _unit((_unit(x) * mask).sum(1))
+        if self._small_mem and hasattr(self.data, "madvise") and hasattr(mmap, "MADV_DONTNEED"):
+            try:
+                self.data.madvise(mmap.MADV_DONTNEED)
+            except OSError:
+                pass
+        return result
 
 
 class Listener:
     """Remembers what it heard in each passage, by fingerprint only: the words themselves are not kept here."""
 
-    def __init__(self, data_dir: Path):
+    def __init__(
+        self,
+        data_dir: Path,
+        small_mem: bool = False,
+        pause_when: Callable[[], bool] | None = None,
+        idle_seconds: float | None = None,
+    ):
         self.home = Path(data_dir) / "listener"
         self.lock = threading.RLock()
+        self.small_mem = small_mem
+        self.pause_when = pause_when
+        self.batch_size = 4 if small_mem else 8
+        self.idle_seconds = (45.0 if small_mem else 180.0) if idle_seconds is None else idle_seconds
+        self._idle_timer: threading.Timer | None = None
         self.small: tuple[Words, Small] | None = None
         self.heard: dict[str, Any] = {}
         self._proj: dict[str, Any] = {}
@@ -246,8 +271,43 @@ class Listener:
         self._finalizer = weakref.finalize(self, _close_listener_resources, self._conn_box, self._small_box)
         self.waiting: threading.Thread | None = None
 
+    def release_model(self) -> bool:
+        """Close the SmolLM2 mmap and tokenizer while keeping already-heard vectors in memory."""
+        with self.lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+                self._idle_timer = None
+            had = self.small is not None or self._small_box[0] is not None
+            if self.small is not None:
+                try:
+                    self.small[1].close()
+                except Exception:
+                    pass
+                self.small = None
+            if self._small_box[0] is not None:
+                try:
+                    self._small_box[0][1].close()
+                except Exception:
+                    pass
+                self._small_box[0] = None
+            return had
+
+    def _arm_idle_release(self) -> None:
+        if self.idle_seconds <= 0:
+            return
+        with self.lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+            timer = threading.Timer(self.idle_seconds, self.release_model)
+            timer.daemon = True
+            self._idle_timer = timer
+            timer.start()
+
     def close(self) -> None:
         with self.lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+                self._idle_timer = None
             self.small = None
             self._conn = None
             _close_listener_resources(self._conn_box, self._small_box)
@@ -285,23 +345,28 @@ class Listener:
         if not self.ready() or not texts:
             return {}
         marks = {t: self._mark(t) for t in texts if t.strip()}
+        encoded = False
         with self.lock:
             self._recall(set(marks.values()))
             new = sorted({m: t for t, m in marks.items() if m not in self.heard}.items(), key=lambda kv: len(kv[1]))
             until = time.monotonic() + seconds
+            step = self.batch_size
             while new and time.monotonic() < until:
-                some, new = new[:8], new[8:]
+                some, new = new[:step], new[step:]
                 try:
                     self._listen(some)
+                    encoded = True
                 except (OSError, ValueError, KeyError, MemoryError, sqlite3.Error):
                     return {t: self.heard[m] for t, m in marks.items() if m in self.heard}  # never stand between the writer and an answer
+        if encoded:
+            self._arm_idle_release()
         if new and seconds < 60:
             self.catch_up([t for _, t in new])
         return {t: self.heard[m] for t, m in marks.items() if m in self.heard}
 
     def _listen(self, some: list[tuple[str, str]]) -> None:
         if self.small is None:
-            self.small = (Words(self.home / "tokenizer.json"), Small(self.home / "model.safetensors"))
+            self.small = (Words(self.home / "tokenizer.json"), Small(self.home / "model.safetensors", small_mem=self.small_mem))
             self._small_box[0] = self.small
         words, small = self.small
         batch = [(mark, words(" ".join(text.split()))) for mark, text in some]
@@ -321,9 +386,21 @@ class Listener:
             return
 
         def work() -> None:
-            for i in range(0, len(texts), 8):
-                self.hear(texts[i:i + 8], seconds=90)
-                time.sleep(0.15)  # leave room for the app
+            hardware.set_background_qos()
+            step = self.batch_size
+            pause = 0.25 if self.small_mem else 0.15
+            for i in range(0, len(texts), step):
+                waited = 0.0
+                while (self.pause_when and self.pause_when()) or hardware.memory_pressure() >= 4:
+                    self.release_model()
+                    if waited >= 60.0:
+                        return
+                    time.sleep(0.5)
+                    waited += 0.5
+                self.hear(texts[i:i + step], seconds=90)
+                time.sleep(pause)  # leave room for the app
+            if self.small_mem:
+                self.release_model()
 
         self.waiting = threading.Thread(target=work, daemon=True, name="listener")
         self.waiting.start()

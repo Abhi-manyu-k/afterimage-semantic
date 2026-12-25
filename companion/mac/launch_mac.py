@@ -313,7 +313,10 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="Verify loopback startup and /api/health, then shut down cleanly.")
     args = parser.parse_args()
 
-    sys.setswitchinterval(0.0005)  # the window and everything behind it share one interpreter, and a key must not wait for its turn
+    from companion import hardware
+
+    hardware.cap_blas_threads()
+    sys.setswitchinterval(0.002)  # fewer GIL switches while keeping sub-frame Cocoa responsiveness
     resolved_data = get_data_dir(args.data_dir)
     sock = _listen(args.port)
     url = f"http://{DEFAULT_HOST}:{sock.getsockname()[1]}"
@@ -355,6 +358,7 @@ def main() -> None:
             # the window over, this child exits at once, and the server would stop under the page.
             child = subprocess.Popen([
                 browser_bin, f"--app={_page_address(url)}", "--new-window", "--no-first-run", "--no-default-browser-check",
+                "--disable-background-networking", "--disable-extensions", "--disable-sync",
                 f"--user-data-dir={resolved_data / 'window'}",
             ])
         else:

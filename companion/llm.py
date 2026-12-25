@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
+from . import hardware
 from .config import DEFAULT_LLM_ENDPOINT, validate_loopback_url
 
 
@@ -197,22 +198,30 @@ class LocalLLMClient:
         self.hold = False  # keep the model in memory between questions, because Afterimage will put it away itself
         self.keep = "2h"  # and for how long
         self.reads = READS
+        self.small = False
+        self.on_activity: Callable[[], None] | None = None
         self.before: Callable[[], Iterator[dict[str, Any]]] | None = None  # wakes the model, saying how that is going
         self.asked: deque[dict[str, Any]] = deque(maxlen=12)  # how long the last few answers took. Never what was said
         self._ollama: dict[str, bool] = {}
         self._plain: set[str] = set()
+        self._probe_cache: tuple[float, dict[str, Any]] | None = None
         self._turn = threading.Lock()
         self._now: _Call | None = None
 
     def set_endpoint(self, endpoint: str, model: str = "") -> None:
         self.endpoint = validate_loopback_url(endpoint)
         self.preferred_model = (model or "").strip()
+        self._probe_cache = None
 
     def _lms_cli_present(self) -> bool:
         return (Path.home() / ".lmstudio" / "bin" / "lms").exists()
 
-    def probe_status(self, timeout: float = 1.5) -> dict[str, Any]:
+    def probe_status(self, timeout: float = 1.5, max_age: float = 0.0) -> dict[str, Any]:
         """Probe loopback /models without sending any manuscript content."""
+        if max_age > 0 and self._probe_cache is not None:
+            ts, cached = self._probe_cache
+            if (time.monotonic() - ts) < max_age and cached.get("available"):
+                return dict(cached)
         safe_endpoint = validate_loopback_url(self.endpoint)
         lms_found = self._lms_cli_present()
         url = f"{safe_endpoint}/models"
@@ -228,7 +237,7 @@ class LocalLLMClient:
             selected = next((m for m in models if m in wanted), None) or next(iter(chat_models(models)), None)
             if selected:
                 reason = f"Connected to local model server on loopback ({selected})."
-                return {
+                res = {
                     "available": True,
                     "server_reachable": True,
                     "endpoint": safe_endpoint,
@@ -238,6 +247,9 @@ class LocalLLMClient:
                     "lms_cli_found": lms_found,
                     "reason": reason,
                 }
+                self._probe_cache = (time.monotonic(), dict(res))
+                return res
+            self._probe_cache = None
             reason = "Local server responded on loopback, but no model is currently loaded."
             return {
                 "available": False,
@@ -250,6 +262,7 @@ class LocalLLMClient:
                 "reason": reason,
             }
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
+            self._probe_cache = None
             return {
                 "available": False,
                 "server_reachable": False,
@@ -279,8 +292,13 @@ class LocalLLMClient:
         small computer that would use up the whole reply."""
         base = validate_loopback_url(self.endpoint)
         if self._is_ollama():
+            options: dict[str, Any] = {"num_predict": max_tokens, "temperature": temperature, "num_ctx": self.reads}
+            if self.small:
+                options["num_batch"] = 256
+                if hardware.is_apple_silicon():
+                    options["num_thread"] = hardware.perf_core_count()
             body = {"model": model, "messages": messages, "stream": True, "think": False,
-                    "options": {"num_predict": max_tokens, "temperature": temperature, "num_ctx": self.reads}, **({"keep_alive": self.keep} if self.hold else {})}
+                    "options": options, **({"keep_alive": self.keep} if self.hold else {})}
             return f"{base.removesuffix('/v1')}/api/chat", body, {}
         extra = {} if base in self._plain else {"reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": False}}
         return f"{base}/chat/completions", {"model": model, "messages": messages, "stream": True, "max_tokens": max_tokens, "temperature": temperature}, extra
@@ -313,7 +331,7 @@ class LocalLLMClient:
     def stream(
         self,
         messages: list[dict[str, str]],
-        max_tokens: int = 500,
+        max_tokens: int | None = None,
         temperature: float = 0.7,
         timeout: float = SILENCE,
         polite: bool = False,
@@ -328,6 +346,9 @@ class LocalLLMClient:
         if polite and self._now:
             yield {"error": "busy"}
             return
+        if self.on_activity:
+            self.on_activity()
+        effective_max = (320 if self.small else 500) if max_tokens is None else max_tokens
         if not _skip_before:
             for step in self.before() if self.before else ():
                 yield step
@@ -336,7 +357,7 @@ class LocalLLMClient:
         if _selected_model:
             model = _selected_model
         else:
-            status = self.probe_status(timeout=2.0)
+            status = self.probe_status(timeout=2.0, max_age=5.0)
             if not status["server_reachable"]:
                 # A computer that is short of memory can be slow to say hello. One that isn't there says so at once.
                 status = self.probe_status(timeout=9.0)
@@ -345,14 +366,14 @@ class LocalLLMClient:
                 return
             model = status["selected_model"]
         yield {"model": model}
-        url, body, extra = self._body(model, fit(messages, self.reads - max_tokens - 160), max_tokens, temperature)
+        url, body, extra = self._body(model, fit(messages, self.reads - effective_max - 160), effective_max, temperature)
         call = _Call(url, timeout)
         with self._turn:
             earlier, self._now = self._now, call
         if earlier:
             earlier.hang_up()
         mail: "queue.SimpleQueue[Any]" = queue.SimpleQueue()
-        threading.Thread(target=self._fetch, args=(model, messages, max_tokens, temperature, mail, call, body, extra), daemon=True).start()
+        threading.Thread(target=self._fetch, args=(model, messages, effective_max, temperature, mail, call, body, extra), daemon=True).start()
         thinking = ThinkFilter()
         began, first = time.monotonic(), 0.0
         finished = False
@@ -404,9 +425,11 @@ class LocalLLMClient:
             note["ended"] = "done" if first else "empty"
             yield {"done": True} if first else {"error": "empty"}
         except ModelSaid as no:
+            self._probe_cache = None
             note.update(ended=why(no.detail), detail=no.detail)
             yield {"error": "interrupted" if first else why(no.detail), "detail": no.detail}
         except (http.client.HTTPException, OSError, ValueError) as exc:
+            self._probe_cache = None
             if call.over:
                 note["ended"] = "replaced"
                 yield {"error": "replaced"}
@@ -419,6 +442,8 @@ class LocalLLMClient:
             with self._turn:
                 if self._now is call:
                     self._now = None
+            if self.on_activity:
+                self.on_activity()
             self.asked.append({**note, "first": round(first, 1), "took": round(time.monotonic() - began, 1), "at": time.strftime("%H:%M:%S")})
 
     def generate(

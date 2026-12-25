@@ -180,12 +180,12 @@ class _Helper:
         except (OSError, subprocess.TimeoutExpired):
             return False
 
-    def wake(self, app: dict[str, str], endpoint: str, model: str, reads: int = 0, keep: str = "2h") -> None:
+    def wake(self, app: dict[str, str], endpoint: str, model: str, reads: int = 0, keep: str = "2h", small_mem: bool = False) -> None:
         with self.lock:
             name = app["name"]
             if not _answers(endpoint):
                 self.say("starting", name=name)
-                if not self.start(app, endpoint):
+                if not self.start(app, endpoint, reads=reads, small_mem=small_mem):
                     self.say("failed", name=name, why="no_server", detail=f"{name} didn't start.")
                     return
             if model and not self.leaving:
@@ -196,14 +196,27 @@ class _Helper:
                     return
             self.say("ready", name=name, model=model)
 
-    def start(self, app: dict[str, str], endpoint: str) -> bool:
+    def start(self, app: dict[str, str], endpoint: str, reads: int = 0, small_mem: bool = False) -> bool:
         port = str(urlsplit(endpoint).port)
         if app["id"] == "ollama":
+            from .llm import READS
+
+            ctx_len = str(reads or READS)
+            env = {
+                # One model at a time, quantized KV cache, Flash Attention, and bounded queue for 8 GB Macs.
+                "OLLAMA_NUM_PARALLEL": "1",
+                "OLLAMA_MAX_LOADED_MODELS": "1",
+                "OLLAMA_FLASH_ATTENTION": "1",
+                "OLLAMA_KV_CACHE_TYPE": "q8_0",
+                "OLLAMA_CONTEXT_LENGTH": ctx_len,
+                "OLLAMA_MAX_QUEUE": "2",
+                "OLLAMA_LOAD_TIMEOUT": f"{LOAD_SECONDS}s",
+                **os.environ,
+                "OLLAMA_HOST": f"127.0.0.1:{port}",
+            }
             self.server = subprocess.Popen(
                 [app["program"], "serve"],
-                # One model at a time, and nothing kept for a second conversation: this may be a small computer.
-                env={"OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1", "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_LOAD_TIMEOUT": f"{LOAD_SECONDS}s",
-                     **os.environ, "OLLAMA_HOST": f"127.0.0.1:{port}"},
+                env=env,
                 stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
             )
             self.undo.append(self.stop_server)
@@ -295,7 +308,7 @@ class _Helper:
                 order = waiting.get()
                 self.order = order.get("order", 0)
                 if order["do"] == "wake":
-                    self.wake(order["app"], order["endpoint"], order["model"], order.get("reads", 0), order.get("keep", "2h"))
+                    self.wake(order["app"], order["endpoint"], order["model"], order.get("reads", 0), order.get("keep", "2h"), order.get("small_mem", False))
                 elif order["do"] == "rest":
                     with self.lock:
                         self.rest()
@@ -322,11 +335,16 @@ class ModelKeeper:
         self.now: dict[str, Any] = {"state": "idle"}
         self.log = folder / "model.log" if folder else None
         self.reads, self.keep = 0, "2h"
+        self.small = False
+        self.last_used = 0.0
         self.story: deque[str] = deque(maxlen=40)  # what happened and when, for when something has to be found out
         self.order = 0
         self.wanted: tuple[str, str] | None = None
         self.lock = threading.RLock()
         self._changed = threading.Condition(self.lock)
+
+    def touch(self) -> None:
+        self.last_used = time.monotonic()
 
     def _became(self, now: dict[str, Any]) -> None:
         with self.lock:
@@ -380,13 +398,14 @@ class ModelKeeper:
         if app is None:
             return False
         with self.lock:
+            self.last_used = time.monotonic()
             if self.busy() and self.wanted == (endpoint, model):
                 return True
             self.wanted = (endpoint, model)
             self.order += 1
             self._became({"state": "starting", "name": app["name"], "model": model})
             try:
-                self._tell(do="wake", order=self.order, app=app, endpoint=validate_loopback_url(endpoint), model=model, reads=self.reads, keep=self.keep)
+                self._tell(do="wake", order=self.order, app=app, endpoint=validate_loopback_url(endpoint), model=model, reads=self.reads, keep=self.keep, small_mem=self.small)
             except OSError as exc:
                 self._became({"state": "failed", "name": app["name"], "why": "failed", "detail": f"Afterimage couldn't start its helper ({exc.__class__.__name__})."})
         return True

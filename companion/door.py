@@ -142,6 +142,8 @@ def lines_for(
 
 def day_for(journal: Journal, db: CompanionDB, day: str, listener: Any = None, all_of_them: bool = True) -> dict[str, Any]:
     """Everything the page for one day shows."""
+    from .keeper import small
+
     days = journal.list_days()
     letters = Letters(db, listener)
     return {
@@ -152,6 +154,7 @@ def day_for(journal: Journal, db: CompanionDB, day: str, listener: Any = None, a
         "opening": muse.opening(journal, day),
         "messages": journal.messages(f"day:{day}"),
         "settings": journal.settings(),
+        "small": small(),
         "more": not all_of_them,  # the rest of the lines can be asked for once the page is open
     }
 

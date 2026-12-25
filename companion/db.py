@@ -317,10 +317,13 @@ def _close_conns(conns: set[sqlite3.Connection], lock: threading.Lock) -> None:
 class CompanionDB:
     """Thread-safe SQLite manager with thread-local persistent connections for a single writing project."""
 
-    def __init__(self, project_name: str = DEFAULT_PROJECT_NAME, data_dir: Path | None = None):
+    def __init__(self, project_name: str = DEFAULT_PROJECT_NAME, data_dir: Path | None = None, small_mem: bool | None = None):
+        from . import keeper
+
         self.data_dir = get_data_dir(data_dir)
         self.project_name = sanitize_project_name(project_name)
         self.db_path = project_db_path(self.project_name, self.data_dir)
+        self._small_mem = keeper.small() if small_mem is None else bool(small_mem)
         self._local = threading.local()
         self._conns: set[sqlite3.Connection] = set()
         self._conns_lock = threading.Lock()
@@ -340,9 +343,14 @@ class CompanionDB:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA synchronous=FULL")  # every save is on the disk itself before it counts as saved
-        conn.execute("PRAGMA cache_size=-16384")
-        conn.execute("PRAGMA temp_store=MEMORY")
-        conn.execute("PRAGMA mmap_size=134217728")
+        if self._small_mem:
+            conn.execute("PRAGMA cache_size=-4096")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA mmap_size=16777216")
+        else:
+            conn.execute("PRAGMA cache_size=-16384")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA mmap_size=134217728")
         return conn
 
     def _conn(self) -> sqlite3.Connection:
@@ -356,6 +364,15 @@ class CompanionDB:
             self._conns.add(conn)
         self._local.conn = conn
         return conn
+
+    def shrink_memory(self) -> None:
+        """Ask SQLite to release idle page-cache memory on the current thread's connection."""
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is not None:
+            try:
+                conn.execute("PRAGMA shrink_memory")
+            except sqlite3.Error:
+                pass
 
     def make(self, schema: str) -> None:
         """Tables another part of the app needs. Looked at once for each book that is opened."""

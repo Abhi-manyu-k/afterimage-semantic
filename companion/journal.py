@@ -62,7 +62,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_scope ON messages(scope, id);
 DEFAULT_SETTINGS: dict[str, Any] = {
     "goal": 250,
     "light": "sunrise",  # sunrise | day | night
-    "horizon": "city",  # city | hills
+    "horizon": "city",  # city | hills | plain
     "face": "serif",  # serif | sans | mono
     "size": 21,
     "llm_enabled": False,
@@ -101,9 +101,12 @@ def _close_conns(conns: set[sqlite3.Connection], lock: threading.Lock) -> None:
 
 
 class Journal:
-    def __init__(self, data_dir: Path | str | None = None):
+    def __init__(self, data_dir: Path | str | None = None, small_mem: bool | None = None):
+        from . import keeper
+
         self.data_dir = get_data_dir(data_dir)
         self.path = self.data_dir / "journal.sqlite3"
+        self._small_mem = keeper.small() if small_mem is None else bool(small_mem)
         self._local = threading.local()
         self._conns: set[sqlite3.Connection] = set()
         self._conns_lock = threading.Lock()
@@ -126,9 +129,14 @@ class Journal:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.path), timeout=15.0, isolation_level=None, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA cache_size=-8192")
-        conn.execute("PRAGMA temp_store=MEMORY")
-        conn.execute("PRAGMA mmap_size=67108864")
+        if self._small_mem:
+            conn.execute("PRAGMA cache_size=-2048")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA mmap_size=8388608")
+        else:
+            conn.execute("PRAGMA cache_size=-8192")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA mmap_size=67108864")
         return conn
 
     def _conn(self) -> sqlite3.Connection:
@@ -142,6 +150,15 @@ class Journal:
             self._conns.add(conn)
         self._local.conn = conn
         return conn
+
+    def shrink_memory(self) -> None:
+        """Ask SQLite to release idle page-cache memory on the current thread's connection."""
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is not None:
+            try:
+                conn.execute("PRAGMA shrink_memory")
+            except sqlite3.Error:
+                pass
 
     def close(self) -> None:
         self.kept.close()

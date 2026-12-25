@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
+import gc
 import resource
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
-from . import __version__, keeper
+from . import __version__, hardware, keeper
 from .ambiguity import check_both_ways
 from .config import DEFAULT_PROJECT_NAME, get_data_dir, sanitize_project_name, validate_loopback_url
 from .daily_api import add_daily_routes
@@ -63,6 +64,9 @@ from .world import World
 from .letters_api import add_letter_routes
 from .world_api import add_world_routes
 
+IDLE_REST_SMALL = 180.0
+PRESSURE_REST_SMALL = 30.0
+
 
 def _rss_mb() -> float:
     usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -80,25 +84,34 @@ class AppContext:
         self.data_dir = get_data_dir(data_dir)
         if journal is None:
             copy_before_update(self.data_dir, __version__)
-        self.journal = journal or Journal(self.data_dir)
-        self.db: CompanionDB | None = None
-        self.settled = False
         self.keeper = ModelKeeper(self.data_dir)
         # On a small computer the model is given less to hold in mind, and gives its memory back sooner.
         self.small = keeper.small()
-        self.keeper.reads, self.keeper.keep = (READS_SMALL, "10m") if self.small else (READS, "2h")
-        self.listener = Listener(self.data_dir)
+        self.keeper.small = self.small
+        self.keeper.reads, self.keeper.keep = (READS_SMALL, "3m") if self.small else (READS, "2h")
+        self._last_model_use = 0.0
+        self._stop_watch = threading.Event()
+        self._watch_lock = threading.Lock()
+        self._watch_thread: threading.Thread | None = None
+        self.journal = journal or Journal(self.data_dir, small_mem=self.small)
+        self.db: CompanionDB | None = None
+        self.settled = False
+        self.listener = Listener(
+            self.data_dir,
+            small_mem=self.small,
+            pause_when=lambda: self.keeper.busy() or self.llm._now is not None,
+        )
         self.select_project(project_name, db)
 
     def select_project(self, project_name: str, db: CompanionDB | None = None) -> None:
         safe = sanitize_project_name(project_name)
-        before, self.db = self.db, db or CompanionDB(project_name=safe, data_dir=self.data_dir)
+        before, self.db = self.db, db or CompanionDB(project_name=safe, data_dir=self.data_dir, small_mem=self.small)
         if before is not None:
             before.close()
         World(self.db)
         if self.settled:
             self.db.daily_backup()
-        self.embeddings = EmbeddingManager(self.db)
+        self.embeddings = EmbeddingManager(self.db, small_mem=self.small)
         self.recompute = RecomputeEngine(self.db, self.embeddings)
         self.share_model_settings()
         settings = self.db.get_settings()
@@ -109,13 +122,56 @@ class AppContext:
             endpoint = "http://127.0.0.1:1234/v1"
         self.llm = LocalLLMClient(endpoint=endpoint, model=settings.get("llm_model") or "")
         self.llm.reads, self.llm.keep = self.keeper.reads, self.keeper.keep
+        self.llm.small = self.small
+        self.llm.on_activity = self._note_model_activity
         self.look_after_model()
+
+    def _note_model_activity(self) -> None:
+        self._last_model_use = time.monotonic()
+        self.keeper.touch()
+
+    def _ensure_watchdog(self) -> None:
+        if not self.small or self._stop_watch.is_set():
+            return
+        with self._watch_lock:
+            if self._watch_thread is not None and self._watch_thread.is_alive():
+                return
+            self._watch_thread = threading.Thread(target=self._watch_idle, daemon=True, name="model idle watch")
+            self._watch_thread.start()
+
+    def _watch_idle(self) -> None:
+        while not self._stop_watch.wait(15.0):
+            state = self.keeper.now.get("state")
+            if state not in ("starting", "loading", "ready"):
+                break
+            if state != "ready" or self.llm._now is not None:
+                continue
+            if not self.llm.hold:
+                continue
+            limit = PRESSURE_REST_SMALL if hardware.memory_pressure() >= 2 else IDLE_REST_SMALL
+            if (time.monotonic() - self._last_model_use) >= limit:
+                self.rest_model()
+                break
+
+    def rest_model(self) -> bool:
+        """Unload the local model, release the listener mmap, and trim caches/SQLite memory."""
+        if self.llm._now is not None:
+            return False
+        self.keeper.rest()
+        self.listener.release_model()
+        self.embeddings.clear_caches()
+        if self.db is not None:
+            self.db.shrink_memory()
+        self.journal.shrink_memory()
+        gc.collect()
+        return True
 
     def settle_in(self, wait: float = 0.0) -> None:
         """What a day's opening asks for and nobody should have to wait for: the daily copies, and one quiet read through the
         book so that World is there at once. Starts by itself when Afterimage does, a moment after the page."""
 
         def work() -> None:
+            hardware.set_background_qos()
             time.sleep(wait)
             for copy in (self.journal.daily_backup, self.db.daily_backup):
                 try:
@@ -123,6 +179,8 @@ class AppContext:
                 except Exception as exc:  # a full disk must not keep somebody from their own writing
                     print(f"Afterimage couldn't make today's copy: {exc}", file=sys.stderr, flush=True)
             self.settled = True
+            if self.small:
+                return
             try:
                 World(self.db).warm()
             except Exception as exc:  # it will be read when it is needed
@@ -131,16 +189,25 @@ class AppContext:
         threading.Thread(target=work, daemon=True, name="settling in").start()
 
     def close(self) -> None:
+        self._stop_watch.set()
         self.keeper.close()
         self.listener.close()
         self.journal.close()
-        self.db.close()
+        if self.db is not None:
+            self.db.close()
 
     def look_after_model(self) -> None:
         """Whether Afterimage wakes the model and puts it away, or leaves that to the writer."""
         with_app = bool(self.journal.settings()["llm_with_app"])
         self.llm.hold = with_app
-        self.llm.before = (lambda: self.keeper.until_ready(self.llm.endpoint, self.llm.preferred_model)) if with_app else None
+
+        def _before() -> Iterator[dict[str, Any]]:
+            self.listener.release_model()
+            self._note_model_activity()
+            self._ensure_watchdog()
+            yield from self.keeper.until_ready(self.llm.endpoint, self.llm.preferred_model)
+
+        self.llm.before = _before if with_app else None
 
     def share_model_settings(self) -> None:
         """The local model is connected once for the whole app; projects follow that choice."""
@@ -168,7 +235,12 @@ class AppContext:
         settings = self.journal.settings()
         if not (settings["llm_enabled"] and settings["llm_with_app"]):
             return False
-        return self.keeper.wake(settings["llm_endpoint"], settings["llm_model"])
+        self.listener.release_model()
+        self._note_model_activity()
+        woke = self.keeper.wake(settings["llm_endpoint"], settings["llm_model"])
+        if woke:
+            self._ensure_watchdog()
+        return woke
 
     def active_llm(self) -> LocalLLMClient | None:
         return self.llm if bool(self.db.get_settings().get("llm_enabled", False)) else None
