@@ -766,8 +766,9 @@ function setTalking(on) {
   $("letter-margin").inert = !on;
   $("btn-companion").setAttribute("aria-expanded", String(on));
   if (!on) return undefined;
-  if (connected()) { wakeModel(); }
+  const woken = connected() && wakeModel();
   const ready = attempt(listen);
+  if (woken) ready.then(() => { if (talking() && here() === talk && !talk.running) talk.readAhead(woken); });
   if (connected()) here().input.focus({ preventScroll: true });
   return ready;
 }

@@ -1418,7 +1418,7 @@ function bookKey(e) {
   return true;
 }
 
-const toggleCompanion = () => { setFocusMode(false); setCompanionVisible(!state.companionVisible); if (state.companionVisible && document.body.dataset.model !== "off") wakeModel(); else talk.stop(); refreshTalk(); };
+const toggleCompanion = () => { setFocusMode(false); setCompanionVisible(!state.companionVisible); const woken = state.companionVisible && document.body.dataset.model !== "off" && wakeModel(); if (!woken) talk.stop(); attempt(refreshTalk).then(() => { if (woken && state.companionVisible && state.activeTab === "talk" && state.activePieceId && !talk.running) talk.readAhead(woken); }); };
 
 function initBook(deps) {
   ({ openSettings, goTo } = deps);

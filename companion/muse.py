@@ -25,7 +25,9 @@ if TYPE_CHECKING:
     from .llm import LocalLLMClient
 
 PAGE_CHARS = 4500
+PAGE_STEP = 1000
 HISTORY_CHARS = 2500
+HISTORY_TURNS = 12
 MAX_PASSAGES = 4000
 
 OPENINGS = (
@@ -260,17 +262,33 @@ def _tail(text: str, limit: int) -> str:
     return text if len(text) <= limit else "…" + text[-limit:]
 
 
+def _steady_tail(text: str, limit: int, step: int = PAGE_STEP) -> str:
+    """The end of a page that is still being written. Where it begins moves only once in a while, and not with every letter:
+    a model that sees the same beginning again doesn't have to read it again."""
+    start = max(0, len(text) - limit) // step * step
+    return "…" + text[start:] if start else text
+
+
+def lately(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """As much of a conversation as the model is reminded of: always the last HISTORY_TURNS or HISTORY_CHARS of it, whichever is
+    less, and up to half as much again. Old turns leave several at once, for the same reason that a page is cut in steps."""
+
+    def over(part: list[dict[str, Any]], times: float) -> bool:
+        return len(part) > HISTORY_TURNS * times or sum(len(m["content"]) for m in part) > HISTORY_CHARS * times
+
+    start = 0
+    for end in range(1, len(history) + 1):
+        if over(history[start:end], 1.5):
+            while over(history[start:end], 1):
+                start += 1
+    return history[start:]
+
+
 def build_messages(page: str, history: list[dict[str, Any]], ask: str, system: str = SYSTEM_PROMPT) -> list[dict[str, str]]:
     """Assemble a prompt small enough for a modest local model, with strictly alternating turns."""
     label = "Their page so far" if system is SYSTEM_PROMPT else "Their notes"
-    system = system + f"\n\n{label}:\n\"\"\"\n" + (_tail(page.strip(), PAGE_CHARS) or "(blank)") + "\n\"\"\""
-    turns: list[dict[str, str]] = []
-    used = 0
-    for item in reversed(history):
-        used += len(item["content"])
-        if used > HISTORY_CHARS:
-            break
-        turns.insert(0, {"role": item["role"], "content": item["content"]})
+    system = system + f"\n\n{label}:\n\"\"\"\n" + (_steady_tail(page.strip(), PAGE_CHARS) or "(blank)") + "\n\"\"\""
+    turns = [{"role": item["role"], "content": item["content"]} for item in history]
     turns.append({"role": "user", "content": ask})
     merged: list[dict[str, str]] = []
     for turn in turns:
@@ -285,12 +303,17 @@ def build_messages(page: str, history: list[dict[str, Any]], ask: str, system: s
 
 def talk(
     journal: Journal, llm: LocalLLMClient, scope: str, page: str, ask: str, shown: str | None = None,
-    system: str = SYSTEM_PROMPT, may_look: bool = False,
+    system: str = SYSTEM_PROMPT, may_look: bool = False, ahead: bool = False,
 ) -> Iterator[dict[str, Any]]:
-    """Stream a reply. The exchange is remembered only once some answer has arrived."""
+    """Stream a reply. The exchange is remembered only once some answer has arrived.
+
+    With `ahead`, nothing has been asked yet: the model only reads everything that comes before the question."""
     from .lookup import MAY_ASK, asks_for_a_fact, hold_back  # not needed to open a page, and slow to bring in
 
-    history = journal.messages(scope, limit=12)
+    history = lately(journal.messages(scope, limit=1000))
+    if ahead:
+        yield from llm.read_ahead(build_messages(page, history, "…", system))
+        return
     said: list[str] = []
     model = ""
     messages = build_messages(page, history, ask, system)

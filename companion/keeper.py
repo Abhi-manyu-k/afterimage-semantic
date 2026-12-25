@@ -42,6 +42,12 @@ SUITS = (
 )
 # Half the size, and quicker to wake and to answer. It reads less closely, so it is offered only when the other is too much.
 LIGHTER = {"model": "qwen3.5:2b-q4_K_M", "name": "Qwen 3.5 2B", "size_gb": 1.9}
+# Left alone, Ollama keeps what it made of every conversation it has seen. Its first engine holds up to 8 GB of them in memory,
+# and up to 32 places to go back to in the one it is having. Its newer one, for Macs, also writes them to a folder of its own.
+# None of it changes what the companion says. So nothing the writer wrote is left lying about on any computer, and a small one
+# gets the memory back.
+UNKEPT = {"OLLAMA_KV_CACHE_DISK_SIZE": "0"}
+FRUGAL = {"LLAMA_ARG_CACHE_RAM": "0", "LLAMA_ARG_CTX_CHECKPOINTS": "6", "OLLAMA_KV_CACHE_POLICY": "lean"}
 
 
 def _first(*paths: str) -> str:
@@ -203,7 +209,7 @@ class _Helper:
                 [app["program"], "serve"],
                 # One model at a time, and nothing kept for a second conversation: this may be a small computer.
                 env={"OLLAMA_NUM_PARALLEL": "1", "OLLAMA_MAX_LOADED_MODELS": "1", "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_LOAD_TIMEOUT": f"{LOAD_SECONDS}s",
-                     **os.environ, "OLLAMA_HOST": f"127.0.0.1:{port}"},
+                     **UNKEPT, **(FRUGAL if small() else {}), **os.environ, "OLLAMA_HOST": f"127.0.0.1:{port}"},
                 stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
             )
             self.undo.append(self.stop_server)

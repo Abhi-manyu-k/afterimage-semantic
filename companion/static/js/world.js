@@ -523,13 +523,14 @@ async function fillFigure() {
 function tab(name) {
   $("world-side").dataset.tab = name;
   for (const b of $("side-tabs").children) b.setAttribute("aria-selected", String(b.value === name));
-  if (name === "talk" && connected()) wakeModel();
+  const woken = name === "talk" && connected() && wakeModel();
   const id = subject;
   if (name === "talk" && id) attempt(async () => {
     const { messages } = await api(`/api/world/figures/${id}/talk`);
     if (subject !== id) return; // closed, or someone else by now
     talk.show(messages);
     if (connected()) talk.input.focus();
+    if (woken && !talk.running && $("world-side").dataset.tab === "talk") talk.readAhead(woken);
   });
 }
 

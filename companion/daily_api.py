@@ -40,6 +40,7 @@ class TalkRequest(BaseModel):
     ask: Literal["question", "avoiding", "alive", "mirror"] | None = None
     text: str = Field(default="", max_length=8000)
     shown: str = Field(default="", max_length=400)
+    ahead: bool = False  # nothing is asked yet, only read
 
 
 class SkipRequest(BaseModel):
@@ -191,14 +192,14 @@ def add_daily_routes(app: FastAPI, ctx: "AppContext") -> None:
     def stream(scope: str, page: str, req: TalkRequest) -> StreamingResponse:
         llm = ctx.active_llm()
         ask = muse.ASKS[req.ask] if req.ask else req.text.strip()
-        if not ask:
+        if not ask and not req.ahead:
             raise HTTPException(status_code=400, detail="Say something first.")
 
         def lines() -> Any:
             if llm is None:
                 yield json.dumps({"error": "not_connected"}) + "\n"
                 return
-            for event in muse.talk(journal, llm, scope, page, ask, req.shown.strip() or None, may_look=not req.ask):
+            for event in muse.talk(journal, llm, scope, page, ask, req.shown.strip() or None, may_look=not req.ask, ahead=req.ahead):
                 yield json.dumps(event, ensure_ascii=False) + "\n"
 
         return StreamingResponse(lines(), media_type="application/x-ndjson")

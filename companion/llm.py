@@ -142,7 +142,7 @@ def fit(messages: list[dict[str, str]], room: float) -> list[dict[str, str]]:
         system = out[0]["content"]
         head, rest = system[:1900], system[1900:]
         while rest and over > -10:
-            cut = max(80, int(len(rest) * 0.08))
+            cut = 400  # always in the same places, so that a page that grew a little begins as it did before
             over -= weigh(rest[:cut])
             rest = rest[cut:]
         out[0]["content"] = f"{head}\n[…]\n{rest}"
@@ -321,6 +321,7 @@ class LocalLLMClient:
         polite: bool = False,
         _skip_before: bool = False,
         _selected_model: str | None = None,
+        _ahead: bool = False,
     ) -> Iterator[dict[str, Any]]:
         """Yield {"model"}, {"text"} pieces, then {"done"} or {"error"}. While there is nothing to say yet, {"waiting"} comes
         every second with what is being waited for, so nobody has to guess and no connection goes quiet.
@@ -347,10 +348,15 @@ class LocalLLMClient:
                 return
             model = status["selected_model"]
         yield {"model": model}
-        url, body, extra = self._body(model, fit(messages, self.reads - max_tokens - 160), max_tokens, temperature)
+        url, body, extra = self._body(model, fit(messages, self.reads - max_tokens - 160), 1 if _ahead else max_tokens, temperature)
         call = _Call(url, timeout)
         with self._turn:
-            earlier, self._now = self._now, call
+            earlier = self._now
+            if not (polite and earlier):  # a question may have come while the model was waking
+                self._now = call
+        if polite and earlier:
+            yield {"error": "busy"}
+            return
         if earlier:
             earlier.hang_up()
         mail: "queue.SimpleQueue[Any]" = queue.SimpleQueue()
@@ -403,8 +409,8 @@ class LocalLLMClient:
             if rest:
                 first = first or time.monotonic() - began
                 yield {"text": rest}
-            note["ended"] = "done" if first else "empty"
-            yield {"done": True} if first else {"error": "empty"}
+            note["ended"] = "read ahead" if _ahead else "done" if first else "empty"
+            yield {"done": True} if first or _ahead else {"error": "empty"}
         except ModelSaid as no:
             note.update(ended=why(no.detail), detail=no.detail)
             yield {"error": "interrupted" if first else why(no.detail), "detail": no.detail}
@@ -422,6 +428,16 @@ class LocalLLMClient:
                 if self._now is call:
                     self._now = None
             self.asked.append({**note, "first": round(first, 1), "took": round(time.monotonic() - began, 1), "at": time.strftime("%H:%M:%S")})
+
+    def read_ahead(self, messages: list[dict[str, str]]) -> Iterator[dict[str, Any]]:
+        """Have the model read before anything has been asked, so that the answer can start sooner. What it would say is
+        thrown away. A real question ends this at once, and what had been read by then doesn't have to be read again.
+
+        Only when Afterimage looks after the model. Otherwise opening the companion must not bring one in."""
+        if self.hold:
+            for step in self.stream(messages, polite=True, _ahead=True):
+                if "text" not in step:
+                    yield step
 
     def generate(
         self,

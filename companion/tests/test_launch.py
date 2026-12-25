@@ -442,6 +442,14 @@ process.exit(0);
 
 @unittest.skipUnless(shutil.which("node"), "needs node to run the page's own code")
 class TestTheSky(unittest.TestCase):
+    def test_the_companion_can_take_the_cursor_the_moment_it_opens(self) -> None:
+        # A panel that only fades into being visible refuses the cursor, and what is typed next lands in the page.
+        look = Path(__file__).resolve().parents[1] / "static"
+        for sheet, opened in (("app.css", ".margin-open #margin {"), ("letters.css", ".letter-talking #letter-margin {")):
+            rule = (look / sheet).read_text(encoding="utf-8").split(opened, 1)[1].split("}", 1)[0]
+            self.assertIn("visibility: visible", rule)
+            self.assertNotIn("visibility", rule.split("transition:", 1)[1])
+
     def test_the_newest_sky_always_reaches_the_painter(self) -> None:
         out = subprocess.run(["node", "--input-type=module", "-e", FAKE_PAINTER, (REPO / "companion/static/js/sky.js").as_uri()], capture_output=True, text=True, timeout=20)
         self.assertEqual(out.returncode, 0, out.stderr)

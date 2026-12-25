@@ -11,11 +11,13 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Iterator
 from unittest import mock
 
 from companion import __version__, asking, keeper
 from companion.app import create_app
 from companion.llm import LocalLLMClient, fit, weigh
+from companion.muse import PAGE_CHARS, build_messages, lately
 from companion.safety import copy_before_update
 from companion.tests.test_daily import Client
 
@@ -199,6 +201,104 @@ class WaitingTest(unittest.TestCase):
         self.assertIn("It begins here.", sent[0]["content"])
         self.assertIn("It ends here.", sent[0]["content"])
         self.assertEqual(sent[-1]["content"], "And now?")
+
+    def test_a_page_that_grew_a_little_begins_as_it_did(self) -> None:
+        for line in ("The clock again, and the plums. ", "घड़ी फिर से, और आलूबुखारे। "):
+            def shown(page: str) -> str:
+                return fit(build_messages(page, [], "And now?"), 3436)[0]["content"]
+
+            page = line * 260
+            before, starts = shown(page), set()
+            for more in range(1, 25):
+                now = shown(page + "Then the lamp went out. " * more)
+                self.assertIn("Then the lamp went out.\n", now)
+                starts.add(now[:3000])
+            self.assertIn(before[:3000], starts)
+            self.assertLessEqual(len(starts), 3)  # 550 letters later it has moved once or twice, and not 24 times
+        self.assertIn("“first”", shown("“first” " + "word " * 850))  # what fits is still shown whole
+        self.assertGreaterEqual(len(shown("word " * 3000)), PAGE_CHARS)
+
+    def test_a_long_conversation_forgets_in_steps_and_never_more_than_it_did(self) -> None:
+        for long in (20, 400, 3000):
+            talk, starts = [], []
+            for i in range(60):
+                talk.append({"role": "assistant" if i % 2 else "user", "content": f"{i} ".ljust(long, "x")})
+                now, used, least = lately(talk), 0, 0
+                for said in reversed(talk[-12:]):
+                    used += len(said["content"])
+                    if used > 2500:
+                        break
+                    least += 1
+                self.assertEqual(now, talk[len(talk) - len(now):])
+                self.assertGreaterEqual(len(now), least)
+                self.assertLessEqual(sum(len(m["content"]) for m in now), 3750)
+                starts.append(len(talk) - len(now))
+            if long < 3000:
+                self.assertLess(len(set(starts)), 24)  # it used to begin somewhere else after nearly every one
+
+    def test_a_page_is_read_before_anything_is_asked(self) -> None:
+        fake = self.ollama()
+        c, ctx = self.client(fake)
+        self.assertTrue(until(lambda: ctx.keeper.now["state"] == "ready"))
+        c.put("/api/days/2031-04-02", json={"body": "The lamp was lit before anyone came."})
+        piece = c.post("/api/letters", json={"form": "prose", "body": "The boat left without the box."}).json()["id"]
+        for where in ("/api/days/2031-04-02", f"/api/letters/{piece}", f"/api/pieces/{piece}"):
+            for again in range(2):  # the first time, and once there has been some talk
+                said = [json.loads(x) for x in c.post(f"{where}/talk", json={"ahead": True}).text.splitlines()]
+                self.assertEqual((said[-1], [s for s in said if "text" in s]), ({"done": True}, []))
+                ahead = fake.asked[-1]
+                self.assertEqual(ahead["options"]["num_predict"], 1)
+                heard = c.get(f"{where}/talk").json()["messages"] if "days" not in where else c.get("/api/today/2031-04-02").json()["messages"]
+                c.post(f"{where}/talk", json={"text": "What about the lamp?"})
+                asked = fake.asked[-1]
+                self.assertEqual(ahead["messages"][:-1], asked["messages"][:-1])  # so none of it has to be read again
+                self.assertEqual({k: v for k, v in ahead["options"].items() if k != "num_predict"}, {k: v for k, v in asked["options"].items() if k != "num_predict"})
+                self.assertEqual(sum(m["content"] == "…" for m in heard), 0)
+            self.assertEqual(c.post(f"{where}/talk", json={}).status_code, 400)
+        # Where the writer looks after the model themselves, opening the companion brings nothing in.
+        self.assertEqual(c.ask("PATCH", "/api/settings", json={"llm_with_app": False}).status_code, 200)
+        before = len(fake.asked)
+        c.post("/api/days/2031-04-02/talk", json={"ahead": True})
+        self.assertEqual(len(fake.asked), before)
+
+    def test_reading_ahead_gives_way_to_a_question(self) -> None:
+        fake = self.ollama(first=0.5, words=60)
+        fake.loaded = True
+        llm = LocalLLMClient(fake.url, "tiny")
+        llm.hold = True
+        ahead = llm.read_ahead([{"role": "user", "content": "…"}])
+        self.assertIn("model", next(ahead))
+        heard: list[dict[str, object]] = []
+        reading = threading.Thread(target=lambda: heard.extend(ahead))
+        reading.start()
+        self.assertTrue(until(lambda: llm._now is not None))
+        self.assertEqual(list(llm.stream([{"role": "user", "content": "Hm?"}]))[-1], {"done": True})
+        reading.join(5)
+        self.assertEqual(heard[-1], {"error": "replaced"})
+        # A question that came while both were waiting for the model to wake is left alone.
+        question = llm.stream([{"role": "user", "content": "Hm?"}])
+
+        def waking() -> Iterator[dict[str, object]]:
+            llm.before = None
+            while llm._now is None:
+                yield next(question)
+
+        llm.before = waking
+        ahead = llm.read_ahead([{"role": "user", "content": "…"}])
+        first = next(ahead)  # the question is asked while this one waits
+        self.assertNotIn("error", first)
+        self.assertEqual(list(ahead)[-1], {"error": "busy"})
+        self.assertEqual(list(question)[-1], {"done": True})
+
+    def test_ollama_is_asked_to_keep_nothing_it_does_not_need(self) -> None:
+        app = {"id": "ollama", "name": "Ollama", "program": "/bin/false"}
+        for gigabytes, own, places, disk in ((8.0, {}, "6", "0"), (8.0, {"LLAMA_ARG_CTX_CHECKPOINTS": "12"}, "12", "0"), (24.0, {}, None, "0")):
+            with mock.patch.object(keeper, "memory_gb", return_value=gigabytes), mock.patch.dict("os.environ", own), \
+                    mock.patch.object(keeper, "_answers", return_value=True), mock.patch.object(keeper.subprocess, "Popen") as started:
+                self.assertTrue(keeper._Helper().start(app, "http://127.0.0.1:11434/v1"))
+            env = started.call_args.kwargs["env"]
+            self.assertEqual((env.get("LLAMA_ARG_CTX_CHECKPOINTS"), env["OLLAMA_KV_CACHE_DISK_SIZE"]), (places, disk))
+            self.assertEqual((env.get("LLAMA_ARG_CACHE_RAM"), env.get("OLLAMA_KV_CACHE_POLICY")), ("0", "lean") if gigabytes < 12 else (None, None))
 
     # The app ------------------------------------------------------------------
 

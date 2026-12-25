@@ -251,8 +251,23 @@ export class Talk {
   }
 
   stop() {
+    this.ahead?.abort();
     this.running?.abort();
     this.running = null;
+  }
+
+  /** The model reads the page while the writer thinks of what to say, so that the answer starts sooner. `woken` is the model
+   *  on its way. Asking something, turning to another page or closing the companion ends it. Nobody asked for this, so
+   *  nobody has to hear about it when it goes wrong. */
+  async readAhead(woken) {
+    this.ahead?.abort();
+    const { signal } = (this.ahead = new AbortController());
+    try {
+      await woken;
+      await this.before();
+      if (signal.aborted || this.running || !known.enabled || known.waking?.state === "failed") return;
+      for await (const step of steps(this.where(), { ahead: true }, signal)) if (step.error) return;
+    } catch { /* see above */ }
   }
 
   /** Follow the answer down, unless the writer has scrolled up to read something. */

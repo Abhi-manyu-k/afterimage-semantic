@@ -293,7 +293,7 @@ body:not([data-model]) #doors-ask .echo, [data-model="off"] #doors-ask .echo { d
 #letter-back { margin-left: auto; text-shadow: none; }
 #letter-back kbd { margin-left: 6px; color: #b4bfd2; }
 #letter-margin { position: absolute; z-index: 8; inset: 0 0 0 auto; width: min(380px, 92vw); padding: calc(var(--bar) + 8px) 24px 18px; background: rgba(12, 16, 30, 0.96); transform: translateX(102%); visibility: hidden; transition: transform 0.26s var(--ease), visibility 0.26s; animation: none !important; }
-.letter-talking #letter-margin { transform: none; visibility: visible; }
+.letter-talking #letter-margin { transform: none; visibility: visible; transition: transform 0.26s var(--ease); }
 #letter-margin-close { position: absolute; right: 14px; top: calc(var(--bar) + 2px); z-index: 2; }
 #letter-talk, #book-talk { height: 100%; }
 
