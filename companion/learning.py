@@ -484,24 +484,26 @@ def recompute_preferences(db: CompanionDB) -> list[dict[str, Any]]:
     return list_preferences(db)
 
 
-def _load_preferences(db: CompanionDB) -> list[dict[str, Any]]:
-    with db.read() as conn:
-        rows = conn.execute(
-            "SELECT * FROM preference_rules ORDER BY confidence DESC, updated_at DESC"
-        ).fetchall()
-    out = []
-    for row in rows:
-        item = dict(row)
-        item["supporting_examples"] = json.loads(item["supporting_examples_json"])
-        item["counterexamples"] = json.loads(item["counterexamples_json"])
-        item["earlier_voice_snapshot"] = json.loads(item["earlier_voice_snapshot_json"] or "[]")
-        out.append(item)
-    return out
+def _rules(db: CompanionDB) -> list[dict[str, Any]]:
+    """The rules as they are stored, for reading only: everybody is given the same ones."""
+
+    def load() -> list[dict[str, Any]]:
+        with db.read() as conn:
+            return [dict(r) for r in conn.execute("SELECT * FROM preference_rules ORDER BY confidence DESC, updated_at DESC")]
+
+    return db.kept("preferences", load)
 
 
 def list_preferences(db: CompanionDB) -> list[dict[str, Any]]:
-    cached = db.kept("preferences", lambda: _load_preferences(db))
-    return [dict(item) for item in cached]
+    return [
+        {
+            **rule,
+            "supporting_examples": json.loads(rule["supporting_examples_json"]),
+            "counterexamples": json.loads(rule["counterexamples_json"]),
+            "earlier_voice_snapshot": json.loads(rule["earlier_voice_snapshot_json"] or "[]"),
+        }
+        for rule in _rules(db)
+    ]
 
 
 def deactivate_evidence(db: CompanionDB, evidence_id: str) -> list[dict[str, Any]]:
@@ -633,7 +635,7 @@ def score_candidate_with_preferences(
     delta = 0.0
     applied: list[dict[str, Any]] = []
 
-    for rule in list_preferences(db):
+    for rule in _rules(db):
         if rule["status"] not in {"tentative", "confirmed", "narrowed"}:
             continue
         if float(rule["confidence"]) < 0.45:
@@ -782,7 +784,7 @@ def compare_raw_wordings(
     applied_b: list[dict[str, Any]] = []
 
     if enabled:
-        for rule in list_preferences(db):
+        for rule in _rules(db):
             if rule["status"] not in {"tentative", "confirmed", "narrowed"}:
                 continue
             if float(rule["confidence"]) < 0.45:

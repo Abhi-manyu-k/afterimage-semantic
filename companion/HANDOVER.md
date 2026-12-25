@@ -100,6 +100,7 @@ A Mac's Python is an app of its own, so Stage Manager showed its rocket even tho
 | `companion/config.py` | OS-specific private data dir, project name sanitization, `MAX_ACTIVE_CANDIDATES = 24`, strict `validate_loopback_url()`. |
 | `companion/db.py` | SQLite WAL schema (`chapters`, `pieces`, `piece_revisions`, `playlist_tracks`, `extracted_claims`, `structural_facets`, `embeddings`, `connections_log`, `reply_drafts`, `learning_evidence`, `preference_rules`, `project_settings`), blank `default` init, `llm_enabled: False` default, undo stack, chronology builder. |
 | `companion/door.py` | The front door: the first page with today's words in it, static files, and the wait for the rest. |
+| `companion/lent.py` | Open connections to a book or the journal, lent for one call at a time and taken back. A save in progress always finishes, even while the book is being closed. |
 | `companion/kept.py` | Results kept until the database changes, and answers of "nothing new" (304) to a page that has the last one. |
 | `companion/journal.py` | Morning pages, earlier wording, conversations, app settings and daily backups in `journal.sqlite3`, apart from every book. |
 | `companion/safety.py` | Copies every database to `backups/before-<version>/`, reads each copy back, and only then lets a new version open them. |

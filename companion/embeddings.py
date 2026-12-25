@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import threading
 from collections import Counter, OrderedDict
 from functools import lru_cache
 from typing import Any
@@ -134,7 +135,8 @@ class EmbeddingManager:
         self._idf_cache: dict[str, float] | None = None
         self._idf_signature: tuple[tuple[str, str], ...] | None = None
         self._idf_mark: tuple[int, str] | None = None
-        self._vec_cache: OrderedDict[tuple[str, str, str], tuple[Any, float]] = OrderedDict()
+        self._vec_cache: OrderedDict[tuple[str, str, str, str], tuple[Any, float]] = OrderedDict()
+        self._vec_lock = threading.Lock()
 
     def _probe_neural(self) -> None:
         if self._probe_done:
@@ -245,19 +247,32 @@ class EmbeddingManager:
     def compute_lexical_vector(self, text: str) -> dict[str, float]:
         return self._compute_lexical_vector_with_idf(text, self._build_idf())
 
-    def _cache_put(self, key: tuple[str, str, str], vec: Any) -> tuple[Any, float]:
+    @staticmethod
+    def _cache_key(piece: dict[str, Any], provider: str) -> tuple[str, str, str, str]:
+        """A new title or subject is no new revision, but it does change when the page was last written to."""
+        return piece["piece_id"], piece["current_revision_id"], provider, piece.get("updated_at") or ""
+
+    def _cache_put(self, key: tuple[str, str, str, str], vec: Any) -> tuple[Any, float]:
         entry = (vec, _vector_norm(vec))
-        self._vec_cache[key] = entry
-        self._vec_cache.move_to_end(key)
-        while len(self._vec_cache) > _VEC_CACHE_MAX:
-            self._vec_cache.popitem(last=False)
+        with self._vec_lock:
+            self._vec_cache[key] = entry
+            self._vec_cache.move_to_end(key)
+            while len(self._vec_cache) > _VEC_CACHE_MAX:
+                self._vec_cache.popitem(last=False)
         return entry
 
-    def _cache_get(self, key: tuple[str, str, str]) -> tuple[Any, float] | None:
-        entry = self._vec_cache.get(key)
-        if entry is not None:
-            self._vec_cache.move_to_end(key)
+    def _cache_get(self, key: tuple[str, str, str, str]) -> tuple[Any, float] | None:
+        with self._vec_lock:
+            entry = self._vec_cache.get(key)
+            if entry is not None:
+                self._vec_cache.move_to_end(key)
         return entry
+
+    def forget(self, piece_id: str | None = None) -> None:
+        """Let go of what was worked out from one page, or from all of them. Goes with deleting the rows it came from."""
+        with self._vec_lock:
+            for key in [k for k in self._vec_cache if piece_id in (None, k[0])]:
+                del self._vec_cache[key]
 
     def compute_and_store_piece(self, piece: dict[str, Any], idf: dict[str, float] | None = None) -> None:
         pid = piece["piece_id"]
@@ -277,7 +292,7 @@ class EmbeddingManager:
                 """,
                 (pid, rid, json.dumps(lex_vec), now),
             )
-            self._cache_put((pid, rid, "lexical_tfidf"), lex_vec)
+            self._cache_put(self._cache_key(piece, "lexical_tfidf"), lex_vec)
             self._probe_neural()
             if self._neural_model is not None:
                 try:
@@ -292,7 +307,7 @@ class EmbeddingManager:
                         """,
                         (pid, rid, self._neural_provider_key, json.dumps(dense), now),
                     )
-                    self._cache_put((pid, rid, self._neural_provider_key), dense)
+                    self._cache_put(self._cache_key(piece, self._neural_provider_key), dense)
                 except Exception:
                     pass
 
@@ -301,7 +316,7 @@ class EmbeddingManager:
         rid = piece.get("current_revision_id")
         if not rid:
             return None
-        key = (pid, rid, provider)
+        key = self._cache_key(piece, provider)
         cached = self._cache_get(key)
         if cached is not None:
             return cached
@@ -337,7 +352,7 @@ class EmbeddingManager:
             rid = p.get("current_revision_id")
             if not rid:
                 continue
-            cached = self._cache_get((pid, rid, provider))
+            cached = self._cache_get(self._cache_key(p, provider))
             if cached is not None:
                 out[pid] = cached
             else:
@@ -355,14 +370,14 @@ class EmbeddingManager:
                     for r in rows:
                         key = (r["piece_id"], r["revision_id"])
                         if key in missing_pieces:
-                            entry = self._cache_put((r["piece_id"], r["revision_id"], provider), json.loads(r["vector_json"]))
+                            entry = self._cache_put(self._cache_key(missing_pieces[key], provider), json.loads(r["vector_json"]))
                             out[r["piece_id"]] = entry
                             missing_pieces.pop(key, None)
         if missing_pieces:
             idf = self._build_idf() if provider == "lexical_tfidf" else None
             for (pid, rid), p in missing_pieces.items():
                 self.compute_and_store_piece(p, idf=idf)
-                entry = self._cache_get((pid, rid, provider))
+                entry = self._cache_get(self._cache_key(p, provider))
                 if entry is not None:
                     out[pid] = entry
         return out

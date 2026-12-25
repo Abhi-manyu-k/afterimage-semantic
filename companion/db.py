@@ -7,7 +7,6 @@ import os
 import sqlite3
 import threading
 import uuid
-import weakref
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +14,7 @@ from typing import Any, Iterator
 
 from .config import DEFAULT_LLM_ENDPOINT, DEFAULT_PROJECT_NAME, get_data_dir, sanitize_project_name
 from .kept import Kept
+from .lent import Lent
 from .pages import name_of, read_when
 
 SCHEMA_SQL = """
@@ -303,28 +303,15 @@ def _later(years: float) -> str:
     return "A year or so later" if whole <= 1 else f"About {whole} years later"
 
 
-def _close_conns(conns: set[sqlite3.Connection], lock: threading.Lock) -> None:
-    with lock:
-        items = list(conns)
-        conns.clear()
-    for conn in items:
-        try:
-            conn.close()
-        except sqlite3.Error:
-            pass
-
-
 class CompanionDB:
-    """Thread-safe SQLite manager with thread-local persistent connections for a single writing project."""
+    """Thread-safe SQLite manager for a single writing project. Its connections are lent for one call at a time."""
 
     def __init__(self, project_name: str = DEFAULT_PROJECT_NAME, data_dir: Path | None = None):
         self.data_dir = get_data_dir(data_dir)
         self.project_name = sanitize_project_name(project_name)
         self.db_path = project_db_path(self.project_name, self.data_dir)
         self._local = threading.local()
-        self._conns: set[sqlite3.Connection] = set()
-        self._conns_lock = threading.Lock()
-        self._finalizer = weakref.finalize(self, _close_conns, self._conns, self._conns_lock)
+        self._lent = Lent(self._connect)
         self.kept = Kept(self._open_watch)
         self._made: set[str] = set()
         self.init_schema()
@@ -345,18 +332,6 @@ class CompanionDB:
         conn.execute("PRAGMA mmap_size=134217728")
         return conn
 
-    def _conn(self) -> sqlite3.Connection:
-        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is not None:
-            with self._conns_lock:
-                if conn in self._conns:
-                    return conn
-        conn = self._connect()
-        with self._conns_lock:
-            self._conns.add(conn)
-        self._local.conn = conn
-        return conn
-
     def make(self, schema: str) -> None:
         """Tables another part of the app needs. Looked at once for each book that is opened."""
         if schema not in self._made:
@@ -365,41 +340,42 @@ class CompanionDB:
             self._made.add(schema)
 
     def close(self) -> None:
+        """Whatever is being written now is finished first, on its own connection."""
         self.kept.close()
-        self._local.conn = None
-        _close_conns(self._conns, self._conns_lock)
+        self._lent.close()
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        conn = self._conn()
-        if conn.in_transaction:
-            depth = getattr(self._local, "sp_depth", 0) + 1
-            self._local.sp_depth = depth
-            sp = f"db_sp_{depth}"
-            conn.execute(f"SAVEPOINT {sp}")
-            try:
-                yield conn
-            except Exception:
-                conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-                conn.execute(f"RELEASE SAVEPOINT {sp}")
-                raise
-            else:
-                conn.execute(f"RELEASE SAVEPOINT {sp}")
-            finally:
-                self._local.sp_depth = depth - 1
-            return
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            yield conn
-            conn.execute("COMMIT")
-        except Exception:
+        with self._lent() as conn:
             if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
+                depth = getattr(self._local, "sp_depth", 0) + 1
+                self._local.sp_depth = depth
+                sp = f"db_sp_{depth}"
+                conn.execute(f"SAVEPOINT {sp}")
+                try:
+                    yield conn
+                except Exception:
+                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                    raise
+                else:
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                finally:
+                    self._local.sp_depth = depth - 1
+                return
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                yield conn
+                conn.execute("COMMIT")
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
 
     @contextmanager
     def read(self) -> Iterator[sqlite3.Connection]:
-        yield self._conn()
+        with self._lent() as conn:
+            yield conn
 
     def init_schema(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -455,16 +431,13 @@ class CompanionDB:
             stale.unlink()
         return dest
 
-    def _load_settings(self) -> dict[str, Any]:
+    def _load_settings(self) -> list[tuple[str, str]]:
         with self.read() as conn:
-            rows = conn.execute("SELECT key, value_json FROM project_settings").fetchall()
-        out = dict(DEFAULT_SETTINGS)
-        for row in rows:
-            out[row["key"]] = json.loads(row["value_json"])
-        return out
+            return [(r["key"], r["value_json"]) for r in conn.execute("SELECT key, value_json FROM project_settings")]
 
     def get_settings(self) -> dict[str, Any]:
-        return dict(self.kept("settings", self._load_settings))
+        """The caller's own copy, all the way down: what is changed in it is not changed for anybody else."""
+        return {**DEFAULT_SETTINGS, **{key: json.loads(value) for key, value in self.kept("settings", self._load_settings)}}
 
     def update_setting(self, key: str, value: Any) -> None:
         now = utc_now()

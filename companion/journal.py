@@ -11,7 +11,6 @@ import os
 import re
 import sqlite3
 import threading
-import weakref
 from contextlib import contextmanager
 from datetime import date as Date
 from datetime import datetime, timezone
@@ -20,6 +19,7 @@ from typing import Any, Iterator
 
 from .config import DEFAULT_LLM_ENDPOINT, get_data_dir
 from .kept import Kept
+from .lent import Lent
 
 SNAPSHOT_MINUTES = 5
 LARGE_CUT_CHARS = 200
@@ -89,25 +89,12 @@ def count_words(text: str) -> int:
     return len((text or "").split())
 
 
-def _close_conns(conns: set[sqlite3.Connection], lock: threading.Lock) -> None:
-    with lock:
-        items = list(conns)
-        conns.clear()
-    for conn in items:
-        try:
-            conn.close()
-        except sqlite3.Error:
-            pass
-
-
 class Journal:
     def __init__(self, data_dir: Path | str | None = None):
         self.data_dir = get_data_dir(data_dir)
         self.path = self.data_dir / "journal.sqlite3"
         self._local = threading.local()
-        self._conns: set[sqlite3.Connection] = set()
-        self._conns_lock = threading.Lock()
-        self._finalizer = weakref.finalize(self, _close_conns, self._conns, self._conns_lock)
+        self._lent = Lent(self._connect)
         self.kept = Kept(self._open_watch)
         with self._open() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
@@ -131,54 +118,43 @@ class Journal:
         conn.execute("PRAGMA mmap_size=67108864")
         return conn
 
-    def _conn(self) -> sqlite3.Connection:
-        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is not None:
-            with self._conns_lock:
-                if conn in self._conns:
-                    return conn
-        conn = self._connect()
-        with self._conns_lock:
-            self._conns.add(conn)
-        self._local.conn = conn
-        return conn
-
     def close(self) -> None:
+        """Whatever is being written now is finished first, on its own connection."""
         self.kept.close()
-        self._local.conn = None
-        _close_conns(self._conns, self._conns_lock)
+        self._lent.close()
 
     @contextmanager
     def _open(self) -> Iterator[sqlite3.Connection]:
-        yield self._conn()
+        with self._lent() as conn:
+            yield conn
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
-        conn = self._conn()
-        if conn.in_transaction:
-            depth = getattr(self._local, "sp_depth", 0) + 1
-            self._local.sp_depth = depth
-            sp = f"j_sp_{depth}"
-            conn.execute(f"SAVEPOINT {sp}")
+        with self._lent() as conn:
+            if conn.in_transaction:
+                depth = getattr(self._local, "sp_depth", 0) + 1
+                self._local.sp_depth = depth
+                sp = f"j_sp_{depth}"
+                conn.execute(f"SAVEPOINT {sp}")
+                try:
+                    yield conn
+                except BaseException:
+                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                    raise
+                else:
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                finally:
+                    self._local.sp_depth = depth - 1
+                return
+            conn.execute("BEGIN IMMEDIATE")
             try:
                 yield conn
             except BaseException:
-                conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-                conn.execute(f"RELEASE SAVEPOINT {sp}")
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
                 raise
-            else:
-                conn.execute(f"RELEASE SAVEPOINT {sp}")
-            finally:
-                self._local.sp_depth = depth - 1
-            return
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            yield conn
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        conn.execute("COMMIT")
+            conn.execute("COMMIT")
 
     # Settings -----------------------------------------------------------
 

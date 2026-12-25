@@ -163,13 +163,15 @@ class Letters:
             about["avoid"] = avoid.strip()[:1000]
         renamed = []
         if people is not None and len(people) == len(about["people"]):
+            named = []  # on the side until it is certain that they can be called this
             for old, new in zip(about["people"], people):
                 name = " ".join(new.get("name", "").split())[:80] or old["name"]
                 if name != old["name"]:
                     renamed.append((old["name"], name, old.get("figure")))
-                old.update(name=name, hand=new["hand"] if new.get("hand") in HANDS else old["hand"])
-            if len({p["name"].casefold() for p in about["people"]}) < 2:
+                named.append({**old, "name": name, "hand": new["hand"] if new.get("hand") in HANDS else old["hand"]})
+            if len({p["name"].casefold() for p in named}) < 2:
                 raise ValueError("Call them two different things, so you can tell who is writing.")
+            about["people"] = named
         if renamed:
             self._rename({old: new for old, new, _ in renamed})
         self._keep(about)

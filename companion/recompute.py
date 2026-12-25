@@ -264,19 +264,10 @@ class RecomputeEngine:
     def __init__(self, db: CompanionDB, embeddings: EmbeddingManager):
         self.db = db
         self.embeddings = embeddings
-        self._facets_cache: dict[str, dict[str, Any]] = {}
-        self._facets_mark: tuple[int, str] | None = None
+        self._facets_cache: dict[str, tuple[tuple[int, str], dict[str, Any]]] = {}  # each with the mark it was read at
 
-    def _invalidate_facets(self) -> None:
-        self._facets_cache.clear()
-        self._facets_mark = None
-
-    def _sync_facets_mark(self) -> tuple[int, str]:
-        mark = (self.db.kept.mark(), self.db.kept.born)
-        if self._facets_mark != mark:
-            self._facets_cache.clear()
-            self._facets_mark = mark
-        return mark
+    def _mark(self) -> tuple[int, str]:
+        return self.db.kept.mark(), self.db.kept.born
 
     def touch(self, piece_id: str) -> None:
         """The page has changed. What was worked out from its old words goes, and is worked out again when somebody asks for it,
@@ -289,8 +280,7 @@ class RecomputeEngine:
                     AND ((source_piece_id=? AND NOT {_STANDS.format('source')}) OR (target_piece_id=? AND NOT {_STANDS.format('target')}))""",
                 (utc_now(), piece_id, piece_id),
             )
-        self._facets_cache.pop(piece_id, None)
-        self._facets_mark = None
+        self.embeddings.forget(piece_id)
         self.embeddings.invalidate_idf()
 
     def touch_all(self) -> None:
@@ -303,7 +293,8 @@ class RecomputeEngine:
                     AND NOT ({_STANDS.format('source')} AND {_STANDS.format('target')})""",
                 (utc_now(),),
             )
-        self._invalidate_facets()
+        self._facets_cache.clear()
+        self.embeddings.forget()
         self.embeddings.invalidate_idf()
 
     @staticmethod
@@ -342,8 +333,6 @@ class RecomputeEngine:
             conn.execute("DELETE FROM extracted_claims WHERE piece_id=?", (piece_id,))
             conn.execute("DELETE FROM structural_facets WHERE piece_id=?", (piece_id,))
             self._mark_stale_in_tx(conn, piece_id, None, now)
-        self._facets_cache.pop(piece_id, None)
-        self._facets_mark = None
         self.embeddings.invalidate_idf()
 
     def recompute_piece(self, piece_id: str, _piece: dict[str, Any] | None = None) -> None:
@@ -630,87 +619,44 @@ class RecomputeEngine:
             )
             self._mark_stale_in_tx(conn, piece_id, rid, now)
 
-        self._facets_cache[piece_id] = facets
-        self._facets_mark = None
-
-    def _facets_row(self, piece_id: str) -> Any:
-        """The facets of the page as it reads now. Working them out finds its claims as well."""
-        find = """SELECT f.facets_json FROM structural_facets f JOIN pieces p ON p.piece_id = f.piece_id
-                  WHERE f.piece_id=? AND f.revision_id = p.current_revision_id"""
+    def _read_facets(self, piece_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """The facets there are of these pages as they read now."""
+        mark, found = self._mark(), {}  # taken before the reading, so a save in between only means reading again
         with self.db.read() as conn:
-            row = conn.execute(find, (piece_id,)).fetchone()
-        if row is None:
-            self.recompute_piece(piece_id)
-            with self.db.read() as conn:
-                row = conn.execute(find, (piece_id,)).fetchone()
-        return row
+            for start in range(0, len(piece_ids), 400):
+                chunk = piece_ids[start : start + 400]
+                for r in conn.execute(
+                    f"""SELECT f.piece_id, f.facets_json FROM structural_facets f JOIN pieces p ON p.piece_id = f.piece_id
+                        WHERE f.piece_id IN ({",".join("?" * len(chunk))}) AND f.revision_id = p.current_revision_id""",
+                    chunk,
+                ):
+                    found[r["piece_id"]] = json.loads(r["facets_json"])
+        self._facets_cache.update({pid: (mark, facets) for pid, facets in found.items()})
+        return found
 
     def get_facets(self, piece_id: str) -> dict[str, Any]:
-        self._sync_facets_mark()
-        cached = self._facets_cache.get(piece_id)
-        if cached is not None:
-            return cached
-        row = self._facets_row(piece_id)
-        parsed = json.loads(row["facets_json"]) if row else {}
-        self._sync_facets_mark()
-        self._facets_cache[piece_id] = parsed
-        return parsed
+        return self.get_facets_batch([piece_id])[piece_id]
 
     def get_facets_batch(self, piece_ids: list[str]) -> dict[str, dict[str, Any]]:
-        """Fetch current structural facets for multiple pieces in one query, populating missing ones."""
+        """The current facets of several pages at once. Those nobody has worked out yet are worked out now."""
         if not piece_ids:
             return {}
-        self._sync_facets_mark()
-        out: dict[str, dict[str, Any]] = {}
-        missing: list[str] = []
-        for pid in dict.fromkeys(piece_ids):
-            cached = self._facets_cache.get(pid)
-            if cached is not None:
-                out[pid] = cached
-            else:
-                missing.append(pid)
+        mark = self._mark()
+        kept = {pid: self._facets_cache.get(pid) for pid in dict.fromkeys(piece_ids)}
+        out = {pid: found[1] if found and found[0] == mark else None for pid, found in kept.items()}
+        missing = [pid for pid, facets in out.items() if facets is None]
         if missing:
-            found: set[str] = set()
-            with self.db.read() as conn:
-                for start in range(0, len(missing), 400):
-                    chunk = missing[start : start + 400]
-                    placeholders = ",".join("?" * len(chunk))
-                    rows = conn.execute(
-                        f"""SELECT f.piece_id, f.facets_json FROM structural_facets f
-                            JOIN pieces p ON p.piece_id = f.piece_id
-                            WHERE f.piece_id IN ({placeholders}) AND f.revision_id = p.current_revision_id""",
-                        chunk,
-                    ).fetchall()
-                    for r in rows:
-                        parsed = json.loads(r["facets_json"])
-                        self._facets_cache[r["piece_id"]] = parsed
-                        out[r["piece_id"]] = parsed
-                        found.add(r["piece_id"])
-            still_missing = [pid for pid in missing if pid not in found]
-            for pid in still_missing:
-                self.recompute_piece(pid)
-            if still_missing:
-                with self.db.read() as conn:
-                    for start in range(0, len(still_missing), 400):
-                        chunk = still_missing[start : start + 400]
-                        placeholders = ",".join("?" * len(chunk))
-                        rows = conn.execute(
-                            f"""SELECT f.piece_id, f.facets_json FROM structural_facets f
-                                JOIN pieces p ON p.piece_id = f.piece_id
-                                WHERE f.piece_id IN ({placeholders}) AND f.revision_id = p.current_revision_id""",
-                            chunk,
-                        ).fetchall()
-                        for r in rows:
-                            parsed = json.loads(r["facets_json"])
-                            self._facets_cache[r["piece_id"]] = parsed
-                            out[r["piece_id"]] = parsed
-            for pid in still_missing:
-                out.setdefault(pid, {})
-            self._facets_mark = (self.db.kept.mark(), self.db.kept.born)
+            found = self._read_facets(missing)
+            if len(found) < len(missing):
+                for pid in missing:
+                    if pid not in found:
+                        self.recompute_piece(pid)
+                found = self._read_facets(missing)
+            out.update({pid: found.get(pid, {}) for pid in missing})
         return out
 
     def get_claims(self, piece_id: str) -> list[dict[str, Any]]:
-        self._facets_row(piece_id)
+        self.get_facets(piece_id)  # which finds the claims as well
         with self.db.read() as conn:
             rows = conn.execute("SELECT * FROM extracted_claims WHERE piece_id=?", (piece_id,)).fetchall()
         out = []
@@ -741,7 +687,6 @@ class RecomputeEngine:
     def on_manuscript_reordered(self) -> None:
         """Invalidate non-dismissed connections whose distance/order metadata may have shifted."""
         self.embeddings.invalidate_idf()
-        self._invalidate_facets()
         now = utc_now()
         with self.db.transaction() as conn:
             conn.execute(

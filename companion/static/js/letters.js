@@ -858,7 +858,7 @@ export function initLetters(deps) {
   $("letters-tray").addEventListener("pointerdown", dragging);
   $("letters-read").addEventListener("scroll", dawn, { passive: true });
   $("letter-card").addEventListener("click", (e) => { if (e.target.closest(".card-close")) closeCard(); });
-  root.addEventListener("pointermove", rested);
+  $("letters").addEventListener("pointermove", rested);
   $("letters-about-open").onclick = openAbout;
   $("letters-about").querySelector("form").onsubmit = saveAbout;
   $("about-close").onclick = () => $("letters-about").close();

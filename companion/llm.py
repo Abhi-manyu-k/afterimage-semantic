@@ -267,10 +267,12 @@ class LocalLLMClient:
             try:
                 with _open(f"{self.endpoint.removesuffix('/v1')}/api/version", timeout=1.5) as resp:
                     self._ollama[self.endpoint] = "version" in json.loads(resp.read().decode("utf-8", errors="replace"))
-            except (urllib.error.HTTPError, ValueError, TypeError):
-                # The server responded, but not as Ollama — remember so we skip /api/version next time.
-                self._ollama[self.endpoint] = False
-            except (urllib.error.URLError, OSError, http.client.HTTPException):
+            except urllib.error.HTTPError as no:
+                # "No such address" is another app speaking, and stays true. Any other trouble may be Ollama still starting.
+                if 400 <= no.code < 500 and no.code not in (408, 429):
+                    self._ollama[self.endpoint] = False
+                return False
+            except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError, TypeError):
                 return False
         return self._ollama[self.endpoint]
 
