@@ -53,18 +53,30 @@ def _format_piece_header_md(piece: dict[str, Any]) -> list[str]:
 def export_readable_markdown(db: CompanionDB, order: str = "reader", include_private: bool = True) -> str:
     """Export active manuscript pieces cleanly without forcing dates or altering author prose."""
     out: list[str] = [f"# {db.project_name}", ""]
+    pieces = db.list_pieces(include_inactive=False, epistemic_layer="manuscript")
+    playlist_items = [
+        (p["piece_id"], p["current_playlist_version"])
+        for p in pieces
+        if p.get("form") == "playlist"
+    ]
+    tracks_by_piece = db.get_playlist_tracks_batch(playlist_items) if playlist_items else {}
+    piece_map: dict[str, dict[str, Any]] = {}
+    for p in pieces:
+        p["tracks"] = tracks_by_piece.get(p["piece_id"], [])
+        piece_map[p["piece_id"]] = p
+
     if order == "chronology":
-        chron = db.build_chronology_view()
+        chron = db.build_chronology_view(pieces=pieces)
         out.append("*Chronological reading view — uncertain dates and intervals are preserved without guessing.*")
         out.append("")
         for entry in chron["timeline"]:
             if entry["type"] == "gap":
-                out.append(f"---")
+                out.append("---")
                 out.append(f"*[{entry['note']}]*")
                 out.append("---")
                 out.append("")
                 continue
-            piece = db.get_piece(entry["piece_id"], include_tracks=True)
+            piece = piece_map.get(entry["piece_id"])
             if not piece:
                 continue
             if not include_private and (piece["form"] == "note" or piece["delivery_status"] in {"private_only", "unsent_draft"}):
@@ -75,7 +87,7 @@ def export_readable_markdown(db: CompanionDB, order: str = "reader", include_pri
             out.append("## Uncertain / Undated Pieces")
             out.append("")
             for entry in chron["undated_or_relative"]:
-                piece = db.get_piece(entry["piece_id"], include_tracks=True)
+                piece = piece_map.get(entry["piece_id"])
                 if not piece:
                     continue
                 if not include_private and (piece["form"] == "note" or piece["delivery_status"] in {"private_only", "unsent_draft"}):
@@ -85,7 +97,6 @@ def export_readable_markdown(db: CompanionDB, order: str = "reader", include_pri
         return "\n".join(out)
 
     chapters = db.list_chapters(include_inactive=False)
-    pieces = db.list_pieces(include_inactive=False, epistemic_layer="manuscript")
     by_ch: dict[str, list[dict[str, Any]]] = {}
     for p in pieces:
         by_ch.setdefault(p["chapter_id"], []).append(p)
@@ -94,10 +105,7 @@ def export_readable_markdown(db: CompanionDB, order: str = "reader", include_pri
         ch_title = ch["title"].strip() or f"Chapter {idx}"
         out.append(f"## {ch_title}")
         out.append("")
-        for raw_p in by_ch.get(ch["chapter_id"], []):
-            piece = db.get_piece(raw_p["piece_id"], include_tracks=True)
-            if not piece:
-                continue
+        for piece in by_ch.get(ch["chapter_id"], []):
             if not include_private and (piece["form"] == "note" or piece["delivery_status"] in {"private_only", "unsent_draft"}):
                 continue
             out.extend(_format_piece_header_md(piece))

@@ -165,20 +165,39 @@ _NOTICE_OR_CATALOGUE_RE = re.compile(
 )
 
 
+_EXPLANATORY_LINE_RE = re.compile(
+    r"\b(because|the reason|which meant|i only meant|to explain|what i mean is|in other words|so you know)\b",
+    re.IGNORECASE,
+)
+
+
+def _compile_action_matchers() -> tuple[tuple[str, tuple[str, ...], frozenset[str], re.Pattern[str] | None], ...]:
+    compiled = []
+    for bucket, cues in _ACTION_BUCKETS.items():
+        phrases: list[str] = []
+        words: list[str] = []
+        for cue in cues:
+            if " " in cue or any(ord(ch) > 127 for ch in cue):
+                phrases.append(cue)
+            else:
+                words.append(cue)
+        word_re = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in words) + r")\b") if words else None
+        compiled.append((bucket, tuple(phrases), frozenset(words), word_re))
+    return tuple(compiled)
+
+
+_ACTION_MATCHERS = _compile_action_matchers()
+
+
 def _match_action_buckets(text: str) -> list[str]:
     lower = (text or "").lower()
     trans_tokens = {transliterate_to_latin_approx(tok) for tok in tokenize_multilingual(text)}
     matched: list[str] = []
-    for bucket, cues in _ACTION_BUCKETS.items():
-        for cue in cues:
-            if " " in cue or any(ord(ch) > 127 for ch in cue):
-                if cue in lower:
-                    matched.append(bucket)
-                    break
-            else:
-                if re.search(rf"\b{re.escape(cue)}\b", lower) or cue in trans_tokens:
-                    matched.append(bucket)
-                    break
+    for bucket, phrases, word_set, word_re in _ACTION_MATCHERS:
+        if any(cue in lower for cue in phrases):
+            matched.append(bucket)
+        elif word_re is not None and (word_re.search(lower) is not None or not word_set.isdisjoint(trans_tokens)):
+            matched.append(bucket)
     if "time_or_clock_check" not in matched and _TIME_EXPR_RE.search(lower):
         matched.append("time_or_clock_check")
     return matched
@@ -245,6 +264,10 @@ class RecomputeEngine:
     def __init__(self, db: CompanionDB, embeddings: EmbeddingManager):
         self.db = db
         self.embeddings = embeddings
+        self._facets_cache: dict[str, tuple[tuple[int, str], dict[str, Any]]] = {}  # each with the mark it was read at
+
+    def _mark(self) -> tuple[int, str]:
+        return self.db.kept.mark(), self.db.kept.born
 
     def touch(self, piece_id: str) -> None:
         """The page has changed. What was worked out from its old words goes, and is worked out again when somebody asks for it,
@@ -257,6 +280,7 @@ class RecomputeEngine:
                     AND ((source_piece_id=? AND NOT {_STANDS.format('source')}) OR (target_piece_id=? AND NOT {_STANDS.format('target')}))""",
                 (utc_now(), piece_id, piece_id),
             )
+        self.embeddings.forget(piece_id)
         self.embeddings.invalidate_idf()
 
     def touch_all(self) -> None:
@@ -269,43 +293,50 @@ class RecomputeEngine:
                     AND NOT ({_STANDS.format('source')} AND {_STANDS.format('target')})""",
                 (utc_now(),),
             )
+        self._facets_cache.clear()
+        self.embeddings.forget()
         self.embeddings.invalidate_idf()
+
+    @staticmethod
+    def _mark_stale_in_tx(conn: Any, piece_id: str, valid_revision_id: str | None, now: str) -> int:
+        if valid_revision_id is None:
+            cur = conn.execute(
+                """
+                UPDATE connections_log
+                SET status='stale', updated_at=?
+                WHERE (source_piece_id=? OR target_piece_id=?) AND status NOT IN ('dismissed','stale')
+                """,
+                (now, piece_id, piece_id),
+            )
+        else:
+            cur = conn.execute(
+                """
+                UPDATE connections_log
+                SET status='stale', updated_at=?
+                WHERE (
+                    (source_piece_id=? AND source_revision_id!=?)
+                    OR (target_piece_id=? AND target_revision_id!=?)
+                ) AND status NOT IN ('dismissed','stale')
+                """,
+                (now, piece_id, valid_revision_id, piece_id, valid_revision_id),
+            )
+        return int(cur.rowcount or 0)
 
     def mark_connections_stale(self, piece_id: str, valid_revision_id: str | None) -> int:
         now = utc_now()
         with self.db.transaction() as conn:
-            if valid_revision_id is None:
-                cur = conn.execute(
-                    """
-                    UPDATE connections_log
-                    SET status='stale', updated_at=?
-                    WHERE (source_piece_id=? OR target_piece_id=?) AND status NOT IN ('dismissed','stale')
-                    """,
-                    (now, piece_id, piece_id),
-                )
-            else:
-                cur = conn.execute(
-                    """
-                    UPDATE connections_log
-                    SET status='stale', updated_at=?
-                    WHERE (
-                        (source_piece_id=? AND source_revision_id!=?)
-                        OR (target_piece_id=? AND target_revision_id!=?)
-                    ) AND status NOT IN ('dismissed','stale')
-                    """,
-                    (now, piece_id, valid_revision_id, piece_id, valid_revision_id),
-                )
-            return int(cur.rowcount or 0)
+            return self._mark_stale_in_tx(conn, piece_id, valid_revision_id, now)
 
     def clear_piece_derived(self, piece_id: str) -> None:
+        now = utc_now()
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM extracted_claims WHERE piece_id=?", (piece_id,))
             conn.execute("DELETE FROM structural_facets WHERE piece_id=?", (piece_id,))
-        self.mark_connections_stale(piece_id, None)
+            self._mark_stale_in_tx(conn, piece_id, None, now)
         self.embeddings.invalidate_idf()
 
-    def recompute_piece(self, piece_id: str) -> None:
-        piece = self.db.get_piece(piece_id, include_tracks=True)
+    def recompute_piece(self, piece_id: str, _piece: dict[str, Any] | None = None) -> None:
+        piece = _piece if _piece is not None else self.db.get_piece(piece_id, include_tracks=True)
         if piece is None or not piece.get("is_active") or piece.get("epistemic_layer") != "manuscript":
             self.clear_piece_derived(piece_id)
             return
@@ -541,21 +572,15 @@ class RecomputeEngine:
             "has_narrative_actor": has_narrative_actor,
             "is_inventory_or_notice": is_inventory_or_notice,
             "has_ritual_marker": has_ritual_marker,
-            "has_explanatory_lines": bool(
-                re.search(
-                    r"\b(because|the reason|which meant|i only meant|to explain|what i mean is|in other words|so you know)\b",
-                    body,
-                    re.IGNORECASE,
-                )
-            ),
+            "has_explanatory_lines": bool(_EXPLANATORY_LINE_RE.search(body)),
             "city": piece.get("city") or "",
             "place_time_mode": piece.get("place_time_mode") or "unspecified",
         }
 
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM extracted_claims WHERE piece_id=?", (piece_id,))
-            for c in claims:
-                conn.execute(
+            if claims:
+                conn.executemany(
                     """
                     INSERT INTO extracted_claims(
                         claim_id, piece_id, revision_id, claim_type, speaker,
@@ -563,20 +588,23 @@ class RecomputeEngine:
                         track_entry_id, detail_json, created_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (
-                        new_id("clm"),
-                        piece_id,
-                        rid,
-                        c["claim_type"],
-                        speaker,
-                        visibility,
-                        c["excerpt"],
-                        c["char_start"],
-                        c["char_end"],
-                        c["track_entry_id"],
-                        json.dumps(c["detail"]),
-                        now,
-                    ),
+                    [
+                        (
+                            new_id("clm"),
+                            piece_id,
+                            rid,
+                            c["claim_type"],
+                            speaker,
+                            visibility,
+                            c["excerpt"],
+                            c["char_start"],
+                            c["char_end"],
+                            c["track_entry_id"],
+                            json.dumps(c["detail"]),
+                            now,
+                        )
+                        for c in claims
+                    ],
                 )
             conn.execute(
                 """
@@ -589,27 +617,46 @@ class RecomputeEngine:
                 """,
                 (piece_id, rid, json.dumps(facets), now),
             )
+            self._mark_stale_in_tx(conn, piece_id, rid, now)
 
-        self.mark_connections_stale(piece_id, rid)
-
-    def _facets_row(self, piece_id: str) -> Any:
-        """The facets of the page as it reads now. Working them out finds its claims as well."""
-        find = """SELECT f.facets_json FROM structural_facets f JOIN pieces p ON p.piece_id = f.piece_id
-                  WHERE f.piece_id=? AND f.revision_id = p.current_revision_id"""
+    def _read_facets(self, piece_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """The facets there are of these pages as they read now."""
+        mark, found = self._mark(), {}  # taken before the reading, so a save in between only means reading again
         with self.db.read() as conn:
-            row = conn.execute(find, (piece_id,)).fetchone()
-        if row is None:
-            self.recompute_piece(piece_id)
-            with self.db.read() as conn:
-                row = conn.execute(find, (piece_id,)).fetchone()
-        return row
+            for start in range(0, len(piece_ids), 400):
+                chunk = piece_ids[start : start + 400]
+                for r in conn.execute(
+                    f"""SELECT f.piece_id, f.facets_json FROM structural_facets f JOIN pieces p ON p.piece_id = f.piece_id
+                        WHERE f.piece_id IN ({",".join("?" * len(chunk))}) AND f.revision_id = p.current_revision_id""",
+                    chunk,
+                ):
+                    found[r["piece_id"]] = json.loads(r["facets_json"])
+        self._facets_cache.update({pid: (mark, facets) for pid, facets in found.items()})
+        return found
 
     def get_facets(self, piece_id: str) -> dict[str, Any]:
-        row = self._facets_row(piece_id)
-        return json.loads(row["facets_json"]) if row else {}
+        return self.get_facets_batch([piece_id])[piece_id]
+
+    def get_facets_batch(self, piece_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """The current facets of several pages at once. Those nobody has worked out yet are worked out now."""
+        if not piece_ids:
+            return {}
+        mark = self._mark()
+        kept = {pid: self._facets_cache.get(pid) for pid in dict.fromkeys(piece_ids)}
+        out = {pid: found[1] if found and found[0] == mark else None for pid, found in kept.items()}
+        missing = [pid for pid, facets in out.items() if facets is None]
+        if missing:
+            found = self._read_facets(missing)
+            if len(found) < len(missing):
+                for pid in missing:
+                    if pid not in found:
+                        self.recompute_piece(pid)
+                found = self._read_facets(missing)
+            out.update({pid: found.get(pid, {}) for pid in missing})
+        return out
 
     def get_claims(self, piece_id: str) -> list[dict[str, Any]]:
-        self._facets_row(piece_id)
+        self.get_facets(piece_id)  # which finds the claims as well
         with self.db.read() as conn:
             rows = conn.execute("SELECT * FROM extracted_claims WHERE piece_id=?", (piece_id,)).fetchall()
         out = []
@@ -621,11 +668,20 @@ class RecomputeEngine:
 
     def recompute_all(self) -> int:
         pieces = self.db.list_pieces(include_inactive=True)
-        active_count = 0
+        playlist_items = [
+            (p["piece_id"], p["current_playlist_version"])
+            for p in pieces
+            if p.get("form") == "playlist"
+        ]
+        tracks_by_piece = self.db.get_playlist_tracks_batch(playlist_items) if playlist_items else {}
         for p in pieces:
-            self.recompute_piece(p["piece_id"])
-            if p.get("is_active") and p.get("epistemic_layer") == "manuscript":
-                active_count += 1
+            p["tracks"] = tracks_by_piece.get(p["piece_id"], []) if p.get("form") == "playlist" else []
+        active_count = 0
+        with self.db.transaction():
+            for p in pieces:
+                self.recompute_piece(p["piece_id"], _piece=p)
+                if p.get("is_active") and p.get("epistemic_layer") == "manuscript":
+                    active_count += 1
         return active_count
 
     def on_manuscript_reordered(self) -> None:

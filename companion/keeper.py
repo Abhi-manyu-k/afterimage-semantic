@@ -215,12 +215,15 @@ class _Helper:
             self.undo.append(lambda: self.run(program, "server", "stop", timeout=15))
             self.run(program, "server", "start", "--port", port)
         until = time.time() + WAKE_SECONDS
+        waits = (0.05, 0.1, 0.2, 0.4)
+        step = 0
         while time.time() < until and not self.leaving:
             if _answers(endpoint):
                 return True
             if self.server is not None and self.server.poll() is not None:
                 return False
-            time.sleep(0.4)
+            time.sleep(waits[min(step, len(waits) - 1)])
+            step += 1
         return False
 
     @staticmethod
@@ -323,12 +326,14 @@ class ModelKeeper:
         self.order = 0
         self.wanted: tuple[str, str] | None = None
         self.lock = threading.RLock()
+        self._changed = threading.Condition(self.lock)
 
     def _became(self, now: dict[str, Any]) -> None:
         with self.lock:
             changed = now["state"] != self.now["state"]
             now["since"] = time.time() if changed else self.now.get("since", time.time())
             self.now = now
+            self._changed.notify_all()
         if changed:
             self.story.append(f"{time.strftime('%H:%M:%S')} {now['state']} {now.get('model') or now.get('name', '')} {now.get('detail', '')}".rstrip())
 
@@ -404,11 +409,23 @@ class ModelKeeper:
             return
         self.wake(endpoint, model)
         told = 0.0
-        while self.busy():
-            if time.time() - told >= 1:
-                told = time.time()
-                yield {"waiting": self.now["state"], "seconds": round(told - self.now["since"])}
-            time.sleep(0.15)
+        while True:
+            with self._changed:
+                if not self.busy():
+                    break
+                now = time.time()
+                if now - told >= 1:
+                    told = now
+                    msg: dict[str, Any] | None = {"waiting": self.now["state"], "seconds": round(told - self.now["since"])}
+                    wait_for = 1.0
+                else:
+                    msg = None
+                    wait_for = max(0.05, 1.0 - (now - told))
+            if msg is not None:
+                yield msg
+            with self._changed:
+                if self.busy():
+                    self._changed.wait(timeout=wait_for)
         if self.now["state"] == "failed":
             yield {"error": self.now.get("why", "failed"), "detail": self.now.get("detail", "")}
 

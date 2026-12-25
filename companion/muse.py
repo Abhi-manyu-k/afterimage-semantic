@@ -13,6 +13,7 @@ import re
 from collections import Counter
 from datetime import date as Date
 from datetime import timedelta
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Iterator
 
 from . import ends
@@ -191,12 +192,14 @@ def pick_line(body: str, skip: int = 0) -> str:
     options = sentences(body)
     if not options:
         return ""
-    counts = Counter(t for s in options for t in _terms(s))
+    option_terms = [_terms(s) for s in options]
+    counts = Counter(t for terms in option_terms for t in terms)
 
     def score(item: tuple[int, str]) -> float:
-        words = len(item[1].split())
+        idx, text = item
+        words = len(text.split())
         fit = 1.0 if 6 <= words <= 24 else 0.45 if words < 40 else 0.2
-        terms = _terms(item[1])
+        terms = option_terms[idx]
         rarity = sum(1 / counts[t] for t in terms) / max(4, words)
         return fit * (0.4 + rarity)
 
@@ -204,39 +207,47 @@ def pick_line(body: str, skip: int = 0) -> str:
     return ranked[skip % len(ranked)][1]
 
 
+@lru_cache(maxsize=512)
+def _day_sentence_terms(body: str) -> tuple[tuple[str, frozenset[str]], ...]:
+    return tuple((s, frozenset(_terms(s))) for s in sentences(body) if len(s.split()) >= 5)
+
+
 def echo(journal: Journal, day: str, encoder: Any = None) -> dict[str, Any] | None:
     """Find one earlier sentence that resonates with this page, or nothing if none truly does."""
     now = parse_day(day)
     body = journal.get_day(day)["body"]
     here = sentences(body)
-    passages = [
-        (d["date"], s)
-        for d in reversed(journal.list_days())
-        if d["date"] < day
-        for s in sentences(d["body"])
-        if len(s.split()) >= 5
-    ][:MAX_PASSAGES]
-    if not here or not passages:
+    indexed: list[tuple[str, str, frozenset[str]]] = []
+    for d in reversed(journal.list_days()):
+        if d["date"] >= day:
+            continue
+        for s, terms in _day_sentence_terms(d["body"]):
+            indexed.append((d["date"], s, terms))
+            if len(indexed) >= MAX_PASSAGES:
+                break
+        if len(indexed) >= MAX_PASSAGES:
+            break
+    if not here or not indexed:
         return None
 
     best: tuple[float, str, str] | None = None
     if encoder is not None:
         chosen = here[-60:]
         ours = encoder.encode(chosen, normalize_embeddings=True)
-        theirs = encoder.encode([s for _, s in passages], normalize_embeddings=True)
+        theirs = encoder.encode([s for _, s, _ in indexed], normalize_embeddings=True)
         grid = theirs @ ours.T
         row = int(grid.max(axis=1).argmax())
         if float(grid[row].max()) >= 0.45:
-            best = (float(grid[row].max()), *passages[row])
+            best = (float(grid[row].max()), indexed[row][0], indexed[row][1])
     if best is None:
-        indexed = [(date, s, _terms(s)) for date, s in passages]
         frequency = Counter(t for _, _, terms in indexed for t in terms)
         page_terms = _terms(body)
+        n_indexed = len(indexed)
         for date, line, terms in indexed:
             shared = terms & page_terms
             if len(shared) < 2:
                 continue
-            weight = sum(math.log((len(indexed) + 1) / frequency[t]) + 1 for t in shared)
+            weight = sum(math.log((n_indexed + 1) / frequency[t]) + 1 for t in shared)
             score = weight / math.sqrt(len(terms) + 3)
             if best is None or score > best[0]:
                 best = (score, date, line)

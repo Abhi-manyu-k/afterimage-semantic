@@ -39,11 +39,18 @@ function applyLight({ seconds = 0 } = {}) {
   else turn();
 }
 
+let daySky = null;
+let daySkyDate = "";
+const getDaySky = (date) => {
+  if (daySkyDate !== date) { daySkyDate = date; daySky = skyFor(date); }
+  return daySky;
+};
+
 /** Something like today's sky, to stand in for it for a moment the next time the app opens. */
 let noted = "";
 function noteSky(light) {
   if (day.date !== todayDate()) return;
-  const like = JSON.stringify([day.date, gradientFor(skyFor(day.date), light)]);
+  const like = JSON.stringify([day.date, gradientFor(getDaySky(day.date), light)]);
   if (like !== noted) try { localStorage.setItem("afterimage.before", (noted = like)); } catch { /* storage full or off */ }
 }
 
@@ -56,9 +63,9 @@ function riseIfReady() {
 // Saving --------------------------------------------------------------
 
 let drafting = 0;
-/** Every key is kept at once, before anything is sent anywhere. On a very long page, a few times a second. */
+/** Every key is kept at once, before anything is sent anywhere. On a longer page, a few times a second. */
 function noteDraft(now = true) {
-  if (!now && area().value.length > 20000) { drafting ||= setTimeout(noteDraft, 250); return; }
+  if (!now && area().value.length > 6000) { drafting ||= setTimeout(noteDraft, 150); return; }
   clearTimeout(drafting);
   drafting = 0;
   if (!day || (!now && area().value === day.body)) return;
@@ -162,7 +169,8 @@ function glide() {
   requestAnimationFrame(glide);
 }
 
-function followCaret(smooth = true) {
+let followRaf = 0;
+function applyFollowCaret(smooth) {
   const box = $("page-scroll");
   const top = paper.caretTop();
   const rest = innerHeight * 0.44;
@@ -172,6 +180,19 @@ function followCaret(smooth = true) {
   const moving = glideTo !== null;
   glideTo = target;
   if (!moving) requestAnimationFrame(glide);
+}
+
+function followCaret(smooth = true) {
+  if (!smooth) {
+    if (followRaf) { cancelAnimationFrame(followRaf); followRaf = 0; }
+    applyFollowCaret(false);
+    return;
+  }
+  if (followRaf) return;
+  followRaf = requestAnimationFrame(() => {
+    followRaf = 0;
+    applyFollowCaret(true);
+  });
 }
 
 function showLine({ fresh = true } = {}) {
@@ -380,7 +401,7 @@ async function savePicture() {
   const paint = document.createElement("canvas");
   const out = document.createElement("canvas");
   for (const c of [paint, out]) Object.assign(c, { width: w, height: h });
-  new SkyPainter(paint).paint(skyFor(day.date), 2);
+  new SkyPainter(paint).paint(getDaySky(day.date), 2);
   const ctx = out.getContext("2d");
   ctx.drawImage(paint, 0, 0);
   ctx.fillStyle = "#1a2233";
@@ -427,17 +448,20 @@ export function initToday(deps) {
   $("margin").inert = true;
 
   area().addEventListener("input", () => {
+    const prevWords = paper.words;
     paper.fit();
-    showCount();
-    riseIfReady();
-    if (!day.risen) applyLight({ seconds: 2 });
+    if (paper.words !== prevWords) {
+      showCount();
+      riseIfReady();
+      if (!day.risen) applyLight({ seconds: 2 });
+    }
     changed();
     hideBar();
     followCaret();
     document.body.classList.add("writing");
   });
   for (const type of ["mouseup", "keyup"]) area().addEventListener(type, () => setTimeout(placeBar));
-  area().addEventListener("blur", () => { save(); setTimeout(() => { if (!$("select-bar").contains(document.activeElement)) hideBar(); }, 120); });
+  area().addEventListener("blur", () => { if (drafting) noteDraft(); save(); setTimeout(() => { if (!$("select-bar").contains(document.activeElement)) hideBar(); }, 120); });
   area().addEventListener("keyup", (e) => { if (/^(Arrow|Page|Home|End)/.test(e.key) && !e.shiftKey) followCaret(); });
   $("page-scroll").addEventListener("scroll", hideBar);
   for (const type of ["wheel", "touchstart"]) $("page-scroll").addEventListener(type, () => (glideTo = null), { passive: true });

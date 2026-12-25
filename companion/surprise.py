@@ -9,7 +9,7 @@ from typing import Any
 
 from .config import MAX_ACTIVE_CANDIDATES
 from .db import CompanionDB, new_id, utc_now
-from .embeddings import EmbeddingManager
+from .embeddings import EmbeddingManager, _cosine_dense_pre, _cosine_sparse_pre
 from .learning import score_candidate_with_preferences
 from .llm import LocalLLMClient
 from .multilingual import split_sentences_with_spans
@@ -187,22 +187,25 @@ def _lightweight_structural_affinity(
     return score
 
 
-def get_bounded_candidates(
+def _get_bounded_candidates_with_cache(
     db: CompanionDB,
     source_piece_id: str,
     limit: int = MAX_ACTIVE_CANDIDATES,
     exclude_ids: set[str] | None = None,
     embeddings: EmbeddingManager | None = None,
     recompute: RecomputeEngine | None = None,
-) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, int]]:
-    """Return (source_piece, bounded_candidates, reader_index_map) for matched-budget comparison."""
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, int], dict[str, tuple[float, str]], dict[str, dict[str, Any]]]:
+    """Return (source, bounded_candidates, reader_index, precomputed_sims, precomputed_facets)."""
     all_active = db.list_pieces(include_inactive=False, epistemic_layer="manuscript")
+    playlist_items = [
+        (p["piece_id"], p["current_playlist_version"])
+        for p in all_active
+        if p["form"] == "playlist"
+    ]
+    tracks_by_piece = db.get_playlist_tracks_batch(playlist_items) if playlist_items else {}
     reader_index: dict[str, int] = {}
     for idx, p in enumerate(all_active):
-        if p["form"] == "playlist":
-            p["tracks"] = db.get_playlist_tracks(p["piece_id"], p["current_playlist_version"])
-        else:
-            p["tracks"] = []
+        p["tracks"] = tracks_by_piece.get(p["piece_id"], []) if p["form"] == "playlist" else []
         reader_index[p["piece_id"]] = idx
 
     source = next((p for p in all_active if p["piece_id"] == source_piece_id), None)
@@ -214,15 +217,40 @@ def get_bounded_candidates(
     src_idx = reader_index[source_piece_id]
 
     if len(candidates) <= limit:
-        return source, candidates, reader_index
+        return source, candidates, reader_index, {}, {}
 
     if embeddings is None or recompute is None:
         # Backwards-compatible fallback when callers omit engines.
         candidates.sort(key=lambda p: (-abs(reader_index[p["piece_id"]] - src_idx), p["piece_id"]))
-        return source, candidates[:limit], reader_index
+        return source, candidates[:limit], reader_index, {}, {}
+
+    # Preload vectors and facets in bulk once for all three strata and downstream scoring.
+    provider = embeddings.active_provider()
+    vecs = embeddings.get_vectors_batch([source, *candidates], provider)
+    src_entry = vecs.get(source_piece_id)
+    pre_sims: dict[str, tuple[float, str]] = {}
+    if src_entry is not None and isinstance(src_entry[0], list):
+        for p in candidates:
+            pe = vecs.get(p["piece_id"])
+            if pe is not None and isinstance(pe[0], list):
+                pre_sims[p["piece_id"]] = (_cosine_dense_pre(src_entry[0], src_entry[1], pe[0], pe[1]), provider)
+            else:
+                pre_sims[p["piece_id"]] = embeddings.similarity(source, p)
+    elif src_entry is not None:
+        for p in candidates:
+            pe = vecs.get(p["piece_id"])
+            if pe is not None:
+                pre_sims[p["piece_id"]] = (_cosine_sparse_pre(src_entry[0], src_entry[1], pe[0], pe[1]), "lexical_tfidf")
+            else:
+                pre_sims[p["piece_id"]] = (0.0, "lexical_tfidf")
+    else:
+        for p in candidates:
+            pre_sims[p["piece_id"]] = (0.0, provider)
+
+    pre_facets = recompute.get_facets_batch([source_piece_id, *(p["piece_id"] for p in candidates)])
+    src_facets = pre_facets.get(source_piece_id, {})
 
     # Deterministic 3-strata hybrid shortlist shared by both baseline and structural methods.
-    src_facets = recompute.get_facets(source_piece_id)
     k_sem = limit // 3
     k_struct = limit // 3
 
@@ -230,10 +258,7 @@ def get_bounded_candidates(
     seen_ids: set[str] = set()
 
     # Stratum 1: semantic/embedding top-K (decoys stay eligible here so decoy resistance is tested honestly).
-    sem_ranked = []
-    for p in candidates:
-        sim, _ = embeddings.similarity(source, p)
-        sem_ranked.append((sim, p["piece_id"], p))
+    sem_ranked = [(pre_sims[p["piece_id"]][0], p["piece_id"], p) for p in candidates]
     sem_ranked.sort(key=lambda x: (-x[0], x[1]))
     for _, pid, p in sem_ranked[:k_sem]:
         if pid not in seen_ids:
@@ -246,7 +271,7 @@ def get_bounded_candidates(
         pid = p["piece_id"]
         if pid in seen_ids:
             continue
-        tf = recompute.get_facets(pid)
+        tf = pre_facets.get(pid, {})
         if tf.get("is_inventory_or_notice"):
             continue
         aff = _lightweight_structural_affinity(source, p, src_facets, tf, src_idx, reader_index[pid])
@@ -271,7 +296,7 @@ def get_bounded_candidates(
         form_bonus = 1 if p["form"] != source["form"] else 0
         p_city = (p.get("city") or "").strip().lower()
         city_bonus = 1 if (src_city and p_city and src_city != p_city) else 0
-        tf = recompute.get_facets(pid)
+        tf = pre_facets.get(pid, {})
         inv_pen = -10 if tf.get("is_inventory_or_notice") else 0
         div_score = inv_pen + ch_dist + 0.25 * seq_dist + 1.5 * form_bonus + 1.2 * city_bonus
         div_ranked.append((div_score, pid, p))
@@ -282,6 +307,21 @@ def get_bounded_candidates(
         selected.append(p)
         seen_ids.add(pid)
 
+    return source, selected, reader_index, pre_sims, pre_facets
+
+
+def get_bounded_candidates(
+    db: CompanionDB,
+    source_piece_id: str,
+    limit: int = MAX_ACTIVE_CANDIDATES,
+    exclude_ids: set[str] | None = None,
+    embeddings: EmbeddingManager | None = None,
+    recompute: RecomputeEngine | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, int]]:
+    """Return (source_piece, bounded_candidates, reader_index_map) for matched-budget comparison."""
+    source, selected, reader_index, _, _ = _get_bounded_candidates_with_cache(
+        db, source_piece_id, limit=limit, exclude_ids=exclude_ids, embeddings=embeddings, recompute=recompute
+    )
     return source, selected, reader_index
 
 
@@ -334,7 +374,14 @@ def _best_anchor_citation(
     spans = split_sentences_with_spans(body)
     if spans:
         if query_text:
-            best = max(spans, key=lambda s: embeddings.text_similarity(s[0], query_text))
+            idf = embeddings._build_idf()
+            q_vec, q_norm = embeddings.compute_lexical_vector_with_norm(query_text, idf)
+
+            def _sim(span: tuple[str, int, int]) -> float:
+                s_vec, s_norm = embeddings.compute_lexical_vector_with_norm(span[0], idf)
+                return _cosine_sparse_pre(s_vec, s_norm, q_vec, q_norm)
+
+            best = max(spans, key=_sim)
         else:
             best = max(spans, key=lambda s: len(s[0]))
         return _make_text_citation(piece, best[0], best[1], best[2])
@@ -518,6 +565,7 @@ def _score_structural_pair(
     offered_count: int,
     db: CompanionDB,
     force_personalization_disabled: bool = False,
+    precomputed_sim: tuple[float, str] | None = None,
 ) -> dict[str, Any]:
     src_actions = set(src_facets.get("actions", []))
     tgt_actions = set(tgt_facets.get("actions", []))
@@ -538,7 +586,7 @@ def _score_structural_pair(
 
     non_trivial_actions = [a for a in shared_actions if a not in {"leaving_or_returning", "withholding_or_omission"}]
 
-    emb_sim, emb_provider = embeddings.similarity(src, tgt)
+    emb_sim, emb_provider = precomputed_sim if precomputed_sim is not None else embeddings.similarity(src, tgt)
     src_is_inv = bool(src_facets.get("is_inventory_or_notice"))
     tgt_is_inv = bool(tgt_facets.get("is_inventory_or_notice"))
 
@@ -830,18 +878,22 @@ def find_surprise(
     budget: int = MAX_ACTIVE_CANDIDATES,
     persist: bool = True,
     force_personalization_disabled: bool = False,
+    _preloaded: tuple[dict[str, Any], list[dict[str, Any]], dict[str, int], dict[str, tuple[float, str]], dict[str, dict[str, Any]], dict[str, int]] | None = None,
 ) -> dict[str, Any]:
     """Run either similarity_baseline or structural_narrative under the exact same candidate budget."""
-    dismissed, offered_counts = _dismissed_and_offered_pairs(db, source_piece_id)
-    exclude = set(exclude_target_ids or []) | dismissed
-    source, candidates, reader_index = get_bounded_candidates(
-        db,
-        source_piece_id,
-        limit=budget,
-        exclude_ids=exclude,
-        embeddings=embeddings,
-        recompute=recompute,
-    )
+    if _preloaded is not None:
+        source, candidates, reader_index, pre_sims, pre_facets, offered_counts = _preloaded
+    else:
+        dismissed, offered_counts = _dismissed_and_offered_pairs(db, source_piece_id)
+        exclude = set(exclude_target_ids or []) | dismissed
+        source, candidates, reader_index, pre_sims, pre_facets = _get_bounded_candidates_with_cache(
+            db,
+            source_piece_id,
+            limit=budget,
+            exclude_ids=exclude,
+            embeddings=embeddings,
+            recompute=recompute,
+        )
     src_idx = reader_index[source_piece_id]
 
     if not candidates:
@@ -860,7 +912,8 @@ def find_surprise(
     if method == "similarity_baseline":
         ranked = []
         for cand in candidates:
-            sim, prov = embeddings.similarity(source, cand)
+            sim_pair = pre_sims.get(cand["piece_id"])
+            sim, prov = sim_pair if sim_pair is not None else embeddings.similarity(source, cand)
             ranked.append((sim, prov, cand))
         ranked.sort(key=lambda x: (-x[0], x[2]["piece_id"]))
         best_sim, best_prov, best_tgt = ranked[0]
@@ -923,21 +976,23 @@ def find_surprise(
         return _persist_connection(db, payload) if persist else payload
 
     # Structural narrative retrieval path.
-    src_facets = recompute.get_facets(source["piece_id"])
+    src_facets = pre_facets.get(source["piece_id"]) if source["piece_id"] in pre_facets else recompute.get_facets(source["piece_id"])
     scored_list: list[dict[str, Any]] = []
     for cand in candidates:
-        tgt_facets = recompute.get_facets(cand["piece_id"])
+        pid = cand["piece_id"]
+        tgt_facets = pre_facets.get(pid) if pid in pre_facets else recompute.get_facets(pid)
         scored = _score_structural_pair(
             source,
             cand,
             src_facets,
             tgt_facets,
             src_idx,
-            reader_index[cand["piece_id"]],
+            reader_index[pid],
             embeddings,
-            offered_counts.get(cand["piece_id"], 0),
+            offered_counts.get(pid, 0),
             db,
             force_personalization_disabled=force_personalization_disabled,
+            precomputed_sim=pre_sims.get(pid),
         )
         scored_list.append(scored)
 
@@ -965,7 +1020,8 @@ def find_surprise(
         }
 
     best_tgt = best["target"]
-    tgt_facets = recompute.get_facets(best_tgt["piece_id"])
+    tgt_pid = best_tgt["piece_id"]
+    tgt_facets = pre_facets.get(tgt_pid) if tgt_pid in pre_facets else recompute.get_facets(tgt_pid)
     src_cite = _best_anchor_citation(
         source, best["src_claim_prefs"], recompute, embeddings, query_text=db.piece_searchable_text(best_tgt)
     )
@@ -1011,6 +1067,7 @@ def find_surprise(
                 ),
                 max_tokens=160,
                 temperature=0.4,
+                _selected_model=status["selected_model"],
             )
             if gen["used_llm"] and gen["text"]:
                 proposal = gen["text"].strip()
@@ -1090,8 +1147,18 @@ def blind_compare(
     budget: int = MAX_ACTIVE_CANDIDATES,
 ) -> dict[str, Any]:
     """Compare similarity_baseline and structural_narrative blindly at the exact same candidate budget."""
-    base = find_surprise(db, embeddings, recompute, None, source_piece_id, method="similarity_baseline", budget=budget, persist=False)
-    struct = find_surprise(db, embeddings, recompute, llm, source_piece_id, method="structural_narrative", budget=budget, persist=False)
+    dismissed, offered_counts = _dismissed_and_offered_pairs(db, source_piece_id)
+    source, candidates, reader_index, pre_sims, pre_facets = _get_bounded_candidates_with_cache(
+        db,
+        source_piece_id,
+        limit=budget,
+        exclude_ids=dismissed,
+        embeddings=embeddings,
+        recompute=recompute,
+    )
+    preloaded = (source, candidates, reader_index, pre_sims, pre_facets, offered_counts)
+    base = find_surprise(db, embeddings, recompute, None, source_piece_id, method="similarity_baseline", budget=budget, persist=False, _preloaded=preloaded)
+    struct = find_surprise(db, embeddings, recompute, llm, source_piece_id, method="structural_narrative", budget=budget, persist=False, _preloaded=preloaded)
 
     items = [
         {"_hidden_method": "similarity_baseline", "result": base},

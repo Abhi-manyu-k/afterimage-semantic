@@ -12,7 +12,7 @@ import re
 from collections import Counter
 from statistics import median
 
-from .embeddings import _cosine_sparse, _extract_lexical_terms
+from .embeddings import _compute_lexical_terms, _cosine_sparse_pre, _extract_lexical_terms_cached, _norm_sparse
 from .multilingual import split_sentences_with_spans
 from .muse import _STOP
 
@@ -42,6 +42,18 @@ class Voice:
         self.theirs = Counter(w for text in theirs for w in words_in(text))
         self.count, self.other = sum(self.mine.values()), sum(self.theirs.values())
         self.texts = mine
+        self._spoken_by_text: list[list[str]] | None = None
+        self._all_spoken_cache: list[str] | None = None
+
+    def _spoken_groups(self) -> list[list[str]]:
+        if self._spoken_by_text is None:
+            self._spoken_by_text = [spoken(t) for t in self.texts]
+        return self._spoken_by_text
+
+    def _all_spoken(self) -> list[str]:
+        if self._all_spoken_cache is None:
+            self._all_spoken_cache = [s for group in self._spoken_groups() for s in group]
+        return self._all_spoken_cache
 
     def evidence(self, word: str) -> float:
         """Above zero when this word is more this person's than the other's."""
@@ -54,24 +66,32 @@ class Voice:
 
     def own_words(self, most: int = 7, leave_out: frozenset[str] = frozenset()) -> list[str]:
         """Words they come back to, in more than one piece, that the other hardly uses."""
-        kept = [w for w, n in self.mine.items() if n >= 3 and self.pieces[w] >= 2 and w.isalpha() and w.split("'")[0] not in _STOP and w not in leave_out and self.evidence(w) > 0.7]
-        return sorted(kept, key=lambda w: -self.evidence(w) * math.log(1 + self.mine[w]))[:most]
+        scored = []
+        for w, n in self.mine.items():
+            if n >= 3 and self.pieces[w] >= 2 and w.isalpha() and w.split("'")[0] not in _STOP and w not in leave_out:
+                ev = self.evidence(w)
+                if ev > 0.7:
+                    scored.append((-ev * math.log(1 + n), w))
+        scored.sort()
+        return [w for _, w in scored[:most]]
 
     def typical(self, most: int = 2) -> list[str]:
         """Sentences only they would write, copied exactly, from different pieces."""
-        best = []
-        for text in self.texts:
-            lines = [s for s in spoken(text) if 5 <= len(s.split()) <= 26 and s[0] not in "-•*"]
+        best: dict[str, float] = {}
+        for group in self._spoken_groups():
+            lines = [s for s in group if 5 <= len(s.split()) <= 26 and s[0] not in "-•*"]
             if lines:
-                best.append(max(lines, key=self.score))
-        return sorted(dict.fromkeys(best), key=lambda s: -self.score(s))[:most]
+                score, line = max(((self.score(s), s) for s in lines), key=lambda pair: pair[0])
+                if line not in best or score > best[line]:
+                    best[line] = score
+        return sorted(best, key=lambda s: -best[s])[:most]
 
     def length(self) -> int:
-        lengths = [len(s.split()) for t in self.texts for s in spoken(t)]
+        lengths = [len(s.split()) for s in self._all_spoken()]
         return round(median(lengths)) if lengths else 0
 
     def asks(self) -> float:
-        lines = [s for t in self.texts for s in spoken(t)]
+        lines = self._all_spoken()
         return sum(s.rstrip("\"”’)").endswith(("?", "؟")) for s in lines) / len(lines) if lines else 0.0
 
 
@@ -80,9 +100,10 @@ def describe_voice(name: str, other: str, voice: Voice, against: Voice) -> str:
     if voice.count < ENOUGH:
         return ""
     out = [f"How {name} writes so far, counted from {voice.count} words: about {voice.length()} words to a sentence" + (f", where {other} uses about {against.length()}." if min(voice.count, against.count) >= SURE else ".")]
-    if voice.asks() >= 0.18:
+    asks = voice.asks()
+    if asks >= 0.18:
         out.append("Asks a lot of questions.")
-    elif voice.asks() < 0.03 and voice.count > 300:
+    elif asks < 0.03 and voice.count > 300:
         out.append("Almost never asks a question.")
     names = frozenset(words_in(f"{name} {other}"))
     own = voice.own_words(leave_out=names)
@@ -125,6 +146,12 @@ def _spread(values: list[float]) -> list[float]:
     return [(v - middle) / width if width > 1e-9 else 0.0 for v in values]
 
 
+def _terms_items(text: str) -> tuple[tuple[str, float], ...]:
+    if len(text) <= 20000:
+        return _extract_lexical_terms_cached(text)
+    return tuple(_compute_lexical_terms(text).items())
+
+
 def closest(query: str, kept: list[tuple[str, str]], most: int = 4, alike: list[float | None] | None = None) -> list[tuple[str, str]]:
     """The passages nearest to this one, out of (where it is from, text). Nothing, when nothing is truly near.
 
@@ -132,11 +159,23 @@ def closest(query: str, kept: list[tuple[str, str]], most: int = 4, alike: list[
     a neighbouring passage more often than either does alone."""
     if not kept or not query.strip():
         return []
-    vectors = [_extract_lexical_terms(text) for _, text in kept]
-    seen = Counter(term for v in vectors for term in v)
-    weigh = lambda terms: {k: (1 + math.log(v)) * (math.log((len(kept) + 1) / (seen[k] + 1)) + 1) if v >= 1 else v for k, v in terms.items()}
-    mine = weigh(_extract_lexical_terms(query))
-    words = [_cosine_sparse(mine, weigh(v)) for v in vectors]
+    vectors = [_terms_items(text) for _, text in kept]
+    seen: Counter[str] = Counter()
+    for v in vectors:
+        for term, _ in v:
+            seen[term] += 1
+    n_docs = len(kept) + 1
+    idf = {k: math.log(n_docs / (freq + 1)) + 1 for k, freq in seen.items()}
+
+    def weigh(items: tuple[tuple[str, float], ...]) -> tuple[dict[str, float], float]:
+        vec = {k: (1 + math.log(v)) * idf.get(k, math.log(n_docs) + 1) if v >= 1 else v for k, v in items}
+        return vec, _norm_sparse(vec)
+
+    mine, mine_norm = weigh(_terms_items(query))
+    words = []
+    for v in vectors:
+        vec, norm = weigh(v)
+        words.append(_cosine_sparse_pre(mine, mine_norm, vec, norm))
     means = _spread([a if a is not None else 0.0 for a in alike]) if alike and None not in alike else [0.0] * len(kept)
     shared = _spread(words) if any(means) else words
     ranked = sorted(((shared[i] + means[i], i) for i in range(len(kept))), reverse=True)

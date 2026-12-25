@@ -163,13 +163,15 @@ class Letters:
             about["avoid"] = avoid.strip()[:1000]
         renamed = []
         if people is not None and len(people) == len(about["people"]):
+            named = []  # on the side until it is certain that they can be called this
             for old, new in zip(about["people"], people):
                 name = " ".join(new.get("name", "").split())[:80] or old["name"]
                 if name != old["name"]:
                     renamed.append((old["name"], name, old.get("figure")))
-                old.update(name=name, hand=new["hand"] if new.get("hand") in HANDS else old["hand"])
-            if len({p["name"].casefold() for p in about["people"]}) < 2:
+                named.append({**old, "name": name, "hand": new["hand"] if new.get("hand") in HANDS else old["hand"]})
+            if len({p["name"].casefold() for p in named}) < 2:
                 raise ValueError("Call them two different things, so you can tell who is writing.")
+            about["people"] = named
         if renamed:
             self._rename({old: new for old, new, _ in renamed})
         self._keep(about)
@@ -203,6 +205,11 @@ class Letters:
         with self.db.read() as conn:
             return {r["piece_id"]: dict(r) for r in conn.execute("SELECT * FROM letter_notes")}
 
+    def _notes_for(self, piece_id: str) -> dict[str, dict[str, str]]:
+        with self.db.read() as conn:
+            row = conn.execute("SELECT * FROM letter_notes WHERE piece_id=?", (piece_id,)).fetchone()
+        return {piece_id: dict(row)} if row is not None else {}
+
     def _view(self, piece: dict[str, Any], notes: dict[str, dict[str, str]]) -> dict[str, Any]:
         note = notes.get(piece["piece_id"], {})
         out = {name: piece[column] or "" for name, column in DETAILS.items()}
@@ -210,7 +217,7 @@ class Letters:
         out.update(id=piece["piece_id"], form="postcard" if piece["form"] == "letter" and out["look"] == "postcard" else piece["form"],
                    chapter=piece["chapter_id"], chapter_title=piece["chapter_title"], made=piece["created_at"], revision=piece["current_revision_id"])
         if piece["form"] == "playlist":
-            tracks = piece.get("tracks") or self.db.get_playlist_tracks(piece["piece_id"], piece["current_playlist_version"])
+            tracks = piece["tracks"] if "tracks" in piece else self.db.get_playlist_tracks(piece["piece_id"], piece["current_playlist_version"])
             out["tracks"] = [{k: t[k] for k in ("title", "artist", "annotation", "status")} for t in tracks]
         return out
 
@@ -218,7 +225,7 @@ class Letters:
         piece = self.db.get_piece(piece_id)
         if piece is None or not piece["is_active"]:
             raise KeyError(piece_id)
-        return self._view(piece, self._notes())
+        return self._view(piece, self._notes_for(piece_id))
 
     def pieces(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Everything in order, and everything still loose."""
@@ -226,8 +233,13 @@ class Letters:
 
     def _pieces(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         loose_id, notes = self.about()["loose"], self._notes()
+        all_pieces = self.db.list_pieces(epistemic_layer="manuscript")
+        playlist_items = [(p["piece_id"], p["current_playlist_version"]) for p in all_pieces if p["form"] == "playlist"]
+        tracks_by_piece = self.db.get_playlist_tracks_batch(playlist_items) if playlist_items else {}
         placed, loose = [], []
-        for piece in self.db.list_pieces(epistemic_layer="manuscript"):
+        for piece in all_pieces:
+            if piece["form"] == "playlist":
+                piece["tracks"] = tracks_by_piece.get(piece["piece_id"], [])
             (loose if piece["chapter_id"] == loose_id else placed).append(self._view(piece, notes))
         return placed, sorted(loose, key=lambda p: p["made"], reverse=True)
 
@@ -490,6 +502,8 @@ class Letters:
         signed = {p["id"]: (p["from"], passages(p["body"])[:6]) for p in placed + loose if p["from"] in names and len(p["body"].split()) >= 40}
         if not self.listener or piece_id not in signed or len(signed) <= PROOF:
             return ""
+        if self.listener.ready():
+            self.listener.hear([t for _, texts in signed.values() for t in texts])
 
         def heard(one: str) -> str:
             said: dict[str, list[str]] = {n: [] for n in names}

@@ -59,12 +59,15 @@ def past_greeting(body: str) -> str:
     return rest.strip() if rest.strip() and len(greeting.split()) <= _GREETING and greeting.rstrip().endswith((",", ":", "!")) else body
 
 
+_FIRST_SENT_RE = re.compile(r"(.+?[.!?…]+[\"”’)]*)(?=\s)")
+
+
 def called(piece: dict[str, Any], most: int = 44) -> str:
     """What to call a page: its title, its subject, or how it begins. "" when there is nothing on it."""
     said = (piece.get("title") or piece.get("subject") or "").strip()
     if not said:
         words = " ".join(past_greeting((piece.get("body") or "").lstrip()[:3000]).split())  # it is in how a page begins
-        first = re.match(r"(.+?[.!?…]+[\"”’)]*)(?=\s)", words)
+        first = _FIRST_SENT_RE.match(words)
         said = first[1] if first and len(first[1]) <= most and len(first[1].split()) > 2 else words
     if not said and piece.get("tracks"):
         said = piece["tracks"][0].get("title") or ""

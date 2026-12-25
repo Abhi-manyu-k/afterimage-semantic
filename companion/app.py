@@ -132,7 +132,8 @@ class AppContext:
 
     def close(self) -> None:
         self.keeper.close()
-        self.journal.kept.close()
+        self.listener.close()
+        self.journal.close()
         self.db.close()
 
     def look_after_model(self) -> None:
@@ -261,28 +262,43 @@ def create_app(
 
     def manuscript() -> dict[str, Any]:
         chapters = ctx.db.list_chapters(include_inactive=False)
-        active_manuscript = ctx.db.list_pieces(include_inactive=False, epistemic_layer="manuscript")
-        # Attach light track summaries for playlist items.
+        active_chapter_ids = {c["chapter_id"] for c in chapters}
+        all_pieces = ctx.db.list_pieces(include_inactive=True)
+        active_all = [p for p in all_pieces if p.get("is_active") and p["chapter_id"] in active_chapter_ids]
+        active_manuscript = [p for p in active_all if p["epistemic_layer"] == "manuscript"]
+        playlist_items = [
+            (p["piece_id"], p["current_playlist_version"])
+            for p in active_manuscript
+            if p["form"] == "playlist"
+        ]
+        tracks_by_piece = ctx.db.get_playlist_tracks_batch(playlist_items) if playlist_items else {}
         for p in active_manuscript:
-            if p["form"] == "playlist":
-                p["tracks"] = ctx.db.get_playlist_tracks(p["piece_id"], p["current_playlist_version"])
-            else:
-                p["tracks"] = []
-        non_manuscript = {
-            layer: ctx.db.list_pieces(include_inactive=False, epistemic_layer=layer)
-            for layer in ("author_intention", "real_world_research", "rejected_draft")
+            p["tracks"] = tracks_by_piece.get(p["piece_id"], []) if p["form"] == "playlist" else []
+        non_manuscript: dict[str, list[dict[str, Any]]] = {
+            layer: [] for layer in ("author_intention", "real_world_research", "rejected_draft")
         }
-        deleted = [p for p in ctx.db.list_pieces(include_inactive=True) if not p.get("is_active")]
+        for p in active_all:
+            layer = p["epistemic_layer"]
+            if layer in non_manuscript:
+                non_manuscript[layer].append(p)
+        deleted = [p for p in all_pieces if not p.get("is_active")]
         for p in (*active_manuscript, *(p for ps in non_manuscript.values() for p in ps), *deleted):
             p["called"] = name_of(p)
+        names: set[str] = set()
+        for p in all_pieces:
+            if p.get("is_active") and p["epistemic_layer"] == "manuscript":
+                for key in ("displayed_sender", "addressee", "viewpoint"):
+                    val = (p.get(key) or "").strip()
+                    if val:
+                        names.add(val)
         return {
             "project": ctx.db.project_name,
             "chapters": chapters,
             "pieces": active_manuscript,
-            "chronology": ctx.db.build_chronology_view(),
+            "chronology": ctx.db.build_chronology_view(pieces=active_manuscript),
             "non_manuscript": non_manuscript,
             "deleted": deleted,
-            "correspondents": ctx.db.list_correspondents(),
+            "correspondents": sorted(names),
             "pinned_connections": list_connections(ctx.db, status="pinned"),
             "settings": ctx.db.get_settings(),
         }

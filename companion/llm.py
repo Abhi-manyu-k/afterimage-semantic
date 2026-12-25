@@ -121,7 +121,9 @@ class _Call:
 
 def weigh(text: str) -> float:
     """About how many tokens a text takes. Scripts other than Latin cost a model far more per letter."""
-    plain = sum(ch.isascii() for ch in text)
+    if text.isascii():
+        return len(text) * 0.29
+    plain = len(text.encode("ascii", "ignore"))
     return plain * 0.29 + (len(text) - plain) * 0.85
 
 
@@ -129,9 +131,13 @@ def fit(messages: list[dict[str, str]], room: float) -> list[dict[str, str]]:
     """Make a conversation small enough to be read whole. What the writer just asked, how to behave, and the end of the
     page (where the piece being asked about is) are kept; older talk goes first, then the middle of the page."""
     out = [dict(m) for m in messages]
-    while len(out) > 3 and sum(weigh(m["content"]) for m in out) > room:
+    weights = [weigh(m["content"]) for m in out]
+    total = sum(weights)
+    while len(out) > 3 and total > room:
+        total -= weights[1] + weights[2]
         del out[1:3]
-    over = sum(weigh(m["content"]) for m in out) - room
+        del weights[1:3]
+    over = total - room
     if over > 0 and out:
         system = out[0]["content"]
         head, rest = system[:1900], system[1900:]
@@ -261,6 +267,11 @@ class LocalLLMClient:
             try:
                 with _open(f"{self.endpoint.removesuffix('/v1')}/api/version", timeout=1.5) as resp:
                     self._ollama[self.endpoint] = "version" in json.loads(resp.read().decode("utf-8", errors="replace"))
+            except urllib.error.HTTPError as no:
+                # "No such address" is another app speaking, and stays true. Any other trouble may be Ollama still starting.
+                if 400 <= no.code < 500 and no.code not in (408, 429):
+                    self._ollama[self.endpoint] = False
+                return False
             except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError, TypeError):
                 return False
         return self._ollama[self.endpoint]
@@ -308,6 +319,8 @@ class LocalLLMClient:
         temperature: float = 0.7,
         timeout: float = SILENCE,
         polite: bool = False,
+        _skip_before: bool = False,
+        _selected_model: str | None = None,
     ) -> Iterator[dict[str, Any]]:
         """Yield {"model"}, {"text"} pieces, then {"done"} or {"error"}. While there is nothing to say yet, {"waiting"} comes
         every second with what is being waited for, so nobody has to guess and no connection goes quiet.
@@ -317,18 +330,22 @@ class LocalLLMClient:
         if polite and self._now:
             yield {"error": "busy"}
             return
-        for step in self.before() if self.before else ():
-            yield step
-            if "error" in step:
+        if not _skip_before:
+            for step in self.before() if self.before else ():
+                yield step
+                if "error" in step:
+                    return
+        if _selected_model:
+            model = _selected_model
+        else:
+            status = self.probe_status(timeout=2.0)
+            if not status["server_reachable"]:
+                # A computer that is short of memory can be slow to say hello. One that isn't there says so at once.
+                status = self.probe_status(timeout=9.0)
+            if not status["available"]:
+                yield {"error": "no_model" if status["server_reachable"] else "no_server"}
                 return
-        status = self.probe_status(timeout=2.0)
-        if not status["server_reachable"]:
-            # A computer that is short of memory can be slow to say hello. One that isn't there says so at once.
-            status = self.probe_status(timeout=9.0)
-        if not status["available"]:
-            yield {"error": "no_model" if status["server_reachable"] else "no_server"}
-            return
-        model = status["selected_model"]
+            model = status["selected_model"]
         yield {"model": model}
         url, body, extra = self._body(model, fit(messages, self.reads - max_tokens - 160), max_tokens, temperature)
         call = _Call(url, timeout)
@@ -414,6 +431,8 @@ class LocalLLMClient:
         temperature: float = 0.5,
         timeout: float = 30.0,
         polite: bool = False,
+        _skip_before: bool = False,
+        _selected_model: str | None = None,
     ) -> dict[str, Any]:
         """The whole answer at once, or an honest account of why there isn't one. Waking the model counts towards `timeout`."""
 
@@ -422,7 +441,15 @@ class LocalLLMClient:
 
         until = time.monotonic() + timeout
         said, model = "", None
-        answer = self.stream([{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}], max_tokens, temperature, timeout, polite)
+        answer = self.stream(
+            [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+            max_tokens,
+            temperature,
+            timeout,
+            polite,
+            _skip_before=_skip_before,
+            _selected_model=_selected_model,
+        )
         try:
             for step in answer:
                 said += step.get("text", "")

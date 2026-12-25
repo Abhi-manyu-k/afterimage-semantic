@@ -1,4 +1,4 @@
-import { connectModel, copy, refreshModel } from "./talk.js";
+import { adoptModel, connectModel, copy } from "./talk.js";
 import { $, api, attempt, saveFile, send } from "./util.js";
 import { useSettings } from "./today.js";
 
@@ -187,7 +187,8 @@ async function wake(app) {
 export async function openSettings({ lighter: wanted = false } = {}) {
   if (!$("settings").open) $("settings").showModal();
   await attempt(async () => {
-    const [{ data_dir, listener }, model] = await Promise.all([api("/api/settings"), refreshModel()]);
+    const { data_dir, listener, model: rawModel } = await api("/api/settings");
+    const model = adoptModel(rawModel);
     $("data-dir").textContent = data_dir;
     if (!$("listener-get").disabled) showListener(listener);
     showModel(model);

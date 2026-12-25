@@ -22,6 +22,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import weakref
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator, Sequence
@@ -45,12 +46,22 @@ FILES = {
 _PIECES = re.compile(r"'(?:[sdmt]|ll|ve|re)| ?[^\W\d_]+| ?\d| ?(?:[^\s\w]|_)+|\s+(?!\S)|\s+")
 
 
+@lru_cache(maxsize=1)
+def _bytes_table() -> tuple[str, ...]:
+    kept = set(range(33, 127)) | set(range(161, 173)) | set(range(174, 256))
+    table = [""] * 256
+    extra = 0
+    for b in range(256):
+        if b in kept:
+            table[b] = chr(b)
+        else:
+            table[b] = chr(256 + extra)
+            extra += 1
+    return tuple(table)
+
+
 def _bytes_as_letters() -> dict[int, str]:
-    kept = [*range(33, 127), *range(161, 173), *range(174, 256)]
-    letters = {b: chr(b) for b in kept}
-    for n, b in enumerate(b for b in range(256) if b not in letters):
-        letters[b] = chr(256 + n)
-    return letters
+    return {b: ch for b, ch in enumerate(_bytes_table())}
 
 
 @lru_cache(maxsize=1)
@@ -70,7 +81,7 @@ class Words:
         model = json.loads(path.read_text(encoding="utf-8"))["model"]
         self.vocab: dict[str, int] = model["vocab"]
         self.rank = {tuple(m.split(" ")) if isinstance(m, str) else tuple(m): i for i, m in enumerate(model["merges"])}
-        self.letters = _bytes_as_letters()
+        self.letters = _bytes_table()
         self.known: dict[str, list[int]] = {}
 
     def _split(self, word: str) -> list[int]:
@@ -97,6 +108,21 @@ def _unit(x: Any) -> Any:
     return x / np.linalg.norm(x, axis=-1, keepdims=True).clip(1e-9)
 
 
+def _close_listener_resources(conn_box: list[sqlite3.Connection | None], small_box: list[Any]) -> None:
+    if small_box and small_box[0] is not None:
+        try:
+            small_box[0][1].close()
+        except Exception:
+            pass
+        small_box[0] = None
+    if conn_box and conn_box[0] is not None:
+        try:
+            conn_box[0].close()
+        except sqlite3.Error:
+            pass
+        conn_box[0] = None
+
+
 class Small:
     """The first layers of SmolLM2-135M. Weights stay on disk and are read a layer at a time."""
 
@@ -108,6 +134,8 @@ class Small:
         size = struct.unpack("<Q", self.data[:8])[0]
         self.where = json.loads(self.data[8:8 + size])
         self.base = 8 + size
+        self._rope_cache: dict[tuple[int, int], tuple[Any, Any]] = {}
+        self._mask_cache: dict[int, Any] = {}
 
     def close(self) -> None:
         self.data.close()
@@ -115,21 +143,54 @@ class Small:
 
     def _raw(self, name: str) -> Any:
         entry = self.where[name]
-        kind = {"BF16": np.uint16, "F16": np.float16, "F32": np.float32}[entry["dtype"]]
+        dtype = entry["dtype"]
+        kind = {"BF16": np.uint16, "F16": np.float16, "F32": np.float32}[dtype]
         start, end = entry["data_offsets"]
-        return entry["dtype"], np.frombuffer(self.data[self.base + start:self.base + end], kind).reshape(entry["shape"])
+        count = (end - start) // np.dtype(kind).itemsize
+        return dtype, np.frombuffer(self.data, dtype=kind, count=count, offset=self.base + start).reshape(entry["shape"])
 
     def tensor(self, name: str, rows: Any = None) -> Any:
         dtype, raw = self._raw(name)
         raw = raw if rows is None else raw[rows]
-        return (raw.astype(np.uint32) << 16).view(np.float32) if dtype == "BF16" else raw.astype(np.float32)
+        if dtype == "BF16":
+            out = np.empty(raw.shape, dtype=np.uint32)
+            out[:] = raw
+            out <<= 16
+            return out.view(np.float32)
+        return raw.astype(np.float32)
+
+    def _rope(self, each: int, longest: int) -> tuple[Any, Any]:
+        cap = max(LONGEST, longest)
+        key = (each, cap)
+        cached = self._rope_cache.get(key)
+        if cached is None:
+            turns = np.arange(cap, dtype=np.float32)[:, None] * self.THETA ** (-np.arange(0, each, 2, dtype=np.float32) / each)
+            turns = np.concatenate([turns, turns], -1)
+            cached = (np.cos(turns), np.sin(turns))
+            self._rope_cache[key] = cached
+        return cached[0][:longest], cached[1][:longest]
+
+    def _causal_mask(self, longest: int) -> Any:
+        cap = max(LONGEST, longest)
+        cached = self._mask_cache.get(cap)
+        if cached is None:
+            cached = np.triu(np.full((cap, cap), -1e9, np.float32), 1)
+            self._mask_cache[cap] = cached
+        return cached[:longest, :longest]
 
     def _norm(self, x: Any, name: str) -> Any:
-        return x / np.sqrt((x * x).mean(-1, keepdims=True) + self.EPS) * self.tensor(name)
+        inv = np.sqrt((x * x).mean(-1, keepdims=True) + self.EPS)
+        np.reciprocal(inv, out=inv)
+        y = x * inv
+        y *= self.tensor(name)
+        return y
 
     def read(self, batch: Sequence[Sequence[int]]) -> Any:
         """One vector for each list of tokens: the mean of its states after LAYER layers."""
         count, longest, each = len(batch), max(map(len, batch)), self.WIDTH // self.HEADS
+        groups = self.HEADS // self.SHARED
+        scale = each ** -0.5
+        half = each // 2
         ids = np.zeros((count, longest), int)
         mask = np.zeros((count, longest, 1), np.float32)
         for row, tokens in enumerate(batch):
@@ -137,14 +198,12 @@ class Small:
             mask[row, :len(tokens)] = 1
         used, back = np.unique(ids, return_inverse=True)
         x = self.tensor("model.embed_tokens.weight", used)[back.reshape(ids.shape)]
-        turns = np.arange(longest, dtype=np.float32)[:, None] * self.THETA ** (-np.arange(0, each, 2, dtype=np.float32) / each)
-        turns = np.concatenate([turns, turns], -1)
-        cos, sin = np.cos(turns), np.sin(turns)
+        cos, sin = self._rope(each, longest)
 
         def turned(q: Any) -> Any:
-            return q * cos + np.concatenate([-q[..., each // 2:], q[..., :each // 2]], -1) * sin
+            return q * cos + np.concatenate([-q[..., half:], q[..., :half]], -1) * sin
 
-        later = np.triu(np.full((longest, longest), -1e9, np.float32), 1)
+        later = self._causal_mask(longest)
         for n in range(LAYER):
             at = f"model.layers.{n}."
             y = self._norm(x, at + "input_layernorm.weight")
@@ -152,15 +211,22 @@ class Small:
                 (y @ self.tensor(f"{at}self_attn.{part}_proj.weight").T).reshape(count, longest, heads, each).transpose(0, 2, 1, 3)
                 for part, heads in (("q", self.HEADS), ("k", self.SHARED), ("v", self.SHARED))
             )
-            q, k = turned(q), np.repeat(turned(k), self.HEADS // self.SHARED, 1)
-            look = q @ k.transpose(0, 1, 3, 2) / each**0.5 + later
-            look = np.exp(look - look.max(-1, keepdims=True))
+            q_rot = turned(q).reshape(count, self.SHARED, groups, longest, each)
+            k_rot = turned(k)[:, :, None, :, :]
+            v_bc = v[:, :, None, :, :]
+            look = (q_rot @ k_rot.swapaxes(-1, -2)) * scale + later
+            look -= look.max(-1, keepdims=True)
+            np.exp(look, out=look)
             look /= look.sum(-1, keepdims=True)
-            y = (look @ np.repeat(v, self.HEADS // self.SHARED, 1)).transpose(0, 2, 1, 3).reshape(count, longest, self.WIDTH)
-            x = x + y @ self.tensor(at + "self_attn.o_proj.weight").T
+            y = (look @ v_bc).reshape(count, self.HEADS, longest, each).transpose(0, 2, 1, 3).reshape(count, longest, self.WIDTH)
+            x += y @ self.tensor(at + "self_attn.o_proj.weight").T
             y = self._norm(x, at + "post_attention_layernorm.weight")
             gate = y @ self.tensor(at + "mlp.gate_proj.weight").T
-            x = x + (gate / (1 + np.exp(-gate)) * (y @ self.tensor(at + "mlp.up_proj.weight").T)) @ self.tensor(at + "mlp.down_proj.weight").T
+            sig = np.exp(-gate)
+            sig += 1.0
+            gate /= sig
+            gate *= y @ self.tensor(at + "mlp.up_proj.weight").T
+            x += gate @ self.tensor(at + "mlp.down_proj.weight").T
         return _unit((_unit(x) * mask).sum(1))
 
 
@@ -172,7 +238,19 @@ class Listener:
         self.lock = threading.RLock()
         self.small: tuple[Words, Small] | None = None
         self.heard: dict[str, Any] = {}
+        self._proj: dict[str, Any] = {}
+        self._proj_turn: str = ""
+        self._conn: sqlite3.Connection | None = None
+        self._conn_box: list[sqlite3.Connection | None] = [None]
+        self._small_box: list[Any] = [None]
+        self._finalizer = weakref.finalize(self, _close_listener_resources, self._conn_box, self._small_box)
         self.waiting: threading.Thread | None = None
+
+    def close(self) -> None:
+        with self.lock:
+            self.small = None
+            self._conn = None
+            _close_listener_resources(self._conn_box, self._small_box)
 
     def ready(self) -> bool:
         return np is not None and TURN.exists() and all((self.home / name).exists() for name in FILES)
@@ -181,9 +259,12 @@ class Listener:
         return {"ready": self.ready(), "possible": np is not None, "size_mb": round(sum(size for _, size in FILES.values()) / 1e6)}
 
     def _db(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.home / "heard.sqlite3", timeout=10)
-        conn.execute("CREATE TABLE IF NOT EXISTS heard (mark TEXT PRIMARY KEY, states BLOB NOT NULL)")
-        return conn
+        if self._conn is None:
+            conn = sqlite3.connect(self.home / "heard.sqlite3", timeout=10, check_same_thread=False)
+            conn.execute("CREATE TABLE IF NOT EXISTS heard (mark TEXT PRIMARY KEY, states BLOB NOT NULL)")
+            self._conn = conn
+            self._conn_box[0] = conn
+        return self._conn
 
     @staticmethod
     def _mark(text: str) -> str:
@@ -194,13 +275,10 @@ class Listener:
         if not missing:
             return
         conn = self._db()
-        try:
-            for i in range(0, len(missing), 400):
-                some = missing[i:i + 400]
-                for mark, states in conn.execute(f"SELECT mark, states FROM heard WHERE mark IN ({','.join('?' * len(some))})", some):
-                    self.heard[mark] = np.frombuffer(states, np.float16).astype(np.float32)
-        finally:
-            conn.close()
+        for i in range(0, len(missing), 400):
+            some = missing[i:i + 400]
+            for mark, states in conn.execute(f"SELECT mark, states FROM heard WHERE mark IN ({','.join('?' * len(some))})", some):
+                self.heard[mark] = np.frombuffer(states, np.float16).astype(np.float32)
 
     def hear(self, texts: Sequence[str], seconds: float = 3.0) -> dict[str, Any]:
         """States for each text. Whatever isn't heard in time is left out, and finished in the background."""
@@ -224,6 +302,7 @@ class Listener:
     def _listen(self, some: list[tuple[str, str]]) -> None:
         if self.small is None:
             self.small = (Words(self.home / "tokenizer.json"), Small(self.home / "model.safetensors"))
+            self._small_box[0] = self.small
         words, small = self.small
         batch = [(mark, words(" ".join(text.split()))) for mark, text in some]
         batch = [(mark, tokens) for mark, tokens in batch if tokens]
@@ -231,11 +310,8 @@ class Listener:
             return
         states = small.read([tokens for _, tokens in batch]).astype(np.float16)
         conn = self._db()
-        try:
-            with conn:
-                conn.executemany("INSERT OR REPLACE INTO heard VALUES (?, ?)", [(m, s.tobytes()) for (m, _), s in zip(batch, states)])
-        finally:
-            conn.close()
+        with conn:
+            conn.executemany("INSERT OR REPLACE INTO heard VALUES (?, ?)", [(m, s.tobytes()) for (m, _), s in zip(batch, states)])
         for (mark, _), s in zip(batch, states):
             self.heard[mark] = s.astype(np.float32)
 
@@ -256,24 +332,46 @@ class Listener:
     def turn(states: Any, centre: Any) -> Any:
         return _unit((states - centre) @ _turning(str(TURN)))
 
+    def _projected(self, texts: Sequence[str], heard: dict[str, Any]) -> Any:
+        turn_path = str(TURN)
+        if self._proj_turn != turn_path:
+            self._proj.clear()
+            self._proj_turn = turn_path
+        marks: list[str] = []
+        to_compute: dict[str, Any] = {}
+        for t in texts:
+            m = self._mark(t)
+            marks.append(m)
+            if m not in self._proj and m not in to_compute:
+                to_compute[m] = heard[t]
+        if to_compute:
+            keys = list(to_compute)
+            turned_mat = np.stack([to_compute[k] for k in keys]) @ _turning(turn_path)
+            for k, row in zip(keys, turned_mat):
+                self._proj[k] = row
+        return np.stack([self._proj[m] for m in marks])
+
     def likeness(self, text: str, kept: Sequence[str]) -> list[float | None]:
         """How much each kept passage has in common with this one. None where it hasn't been heard yet."""
         heard = self.hear([text, *kept])
         if text not in heard or len(heard) < 8:  # too few to know what is ordinary here
             return [None] * len(kept)
         order = list(heard)
-        turned = dict(zip(order, self.turn(np.stack([heard[t] for t in order]), np.stack([heard[t] for t in order]).mean(0))))
+        proj = self._projected(order, heard)
+        turned = dict(zip(order, _unit(proj - proj.mean(0))))
         return [float(turned[k] @ turned[text]) if k in turned else None for k in kept]
 
     def sounds_like(self, page: Sequence[str], said: dict[str, list[str]]) -> dict[str, float]:
         """How much more a page (its passages) is in one voice than in the others. {} when there isn't enough to go by."""
         heard = self.hear([*page, *(t for ts in said.values() for t in ts)])
-        groups = {who: [heard[t] for t in ts if t in heard] for who, ts in said.items()}
+        groups = {who: [t for t in ts if t in heard] for who, ts in said.items()}
         if not all(t in heard for t in page) or len(groups) < 2 or min(map(len, groups.values())) < 3:
             return {}
-        centre = np.mean([np.mean(g, 0) for g in groups.values()], 0)  # each voice counts the same, however much it has said
-        mine = _unit(self.turn(np.stack([heard[t] for t in page]), centre).mean(0))
-        near = {who: float(mine @ _unit(self.turn(np.stack(g), centre).mean(0))) for who, g in groups.items()}
+        proj_groups = {who: self._projected(ts, heard) for who, ts in groups.items()}
+        centre = np.mean([g.mean(0) for g in proj_groups.values()], 0)  # each voice counts the same, however much it has said
+        proj_page = self._projected(page, heard)
+        mine = _unit(_unit(proj_page - centre).mean(0))
+        near = {who: float(mine @ _unit(_unit(g - centre).mean(0))) for who, g in proj_groups.items()}
         return {who: near[who] - max(v for other, v in near.items() if other != who) for who in near}
 
     # Getting it ---------------------------------------------------------------

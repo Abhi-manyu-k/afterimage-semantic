@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import date as Date
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ from typing import Any, Iterator
 
 from .config import DEFAULT_LLM_ENDPOINT, get_data_dir
 from .kept import Kept
+from .lent import Lent
 
 SNAPSHOT_MINUTES = 5
 LARGE_CUT_CHARS = 200
@@ -91,49 +93,83 @@ class Journal:
     def __init__(self, data_dir: Path | str | None = None):
         self.data_dir = get_data_dir(data_dir)
         self.path = self.data_dir / "journal.sqlite3"
-        self.kept = Kept(self._connect)
+        self._local = threading.local()
+        self._lent = Lent(self._connect)
+        self.kept = Kept(self._open_watch)
         with self._open() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA_SQL)
         try:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
 
+    def _open_watch(self) -> sqlite3.Connection:
+        """Dedicated non-writing connection so PRAGMA data_version sees every commit."""
+        conn = sqlite3.connect(str(self.path), timeout=15.0, isolation_level=None, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return conn
+
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.path), timeout=15.0, isolation_level=None, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA cache_size=-8192")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA mmap_size=67108864")
         return conn
+
+    def close(self) -> None:
+        """Whatever is being written now is finished first, on its own connection."""
+        self.kept.close()
+        self._lent.close()
 
     @contextmanager
     def _open(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
-        try:
+        with self._lent() as conn:
             yield conn
-        finally:
-            conn.close()
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
-        with self._open() as conn:
+        with self._lent() as conn:
+            if conn.in_transaction:
+                depth = getattr(self._local, "sp_depth", 0) + 1
+                self._local.sp_depth = depth
+                sp = f"j_sp_{depth}"
+                conn.execute(f"SAVEPOINT {sp}")
+                try:
+                    yield conn
+                except BaseException:
+                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                    raise
+                else:
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                finally:
+                    self._local.sp_depth = depth - 1
+                return
             conn.execute("BEGIN IMMEDIATE")
             try:
                 yield conn
             except BaseException:
-                conn.execute("ROLLBACK")
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
                 raise
             conn.execute("COMMIT")
 
     # Settings -----------------------------------------------------------
 
-    def settings(self) -> dict[str, Any]:
+    def _load_settings_rows(self) -> dict[str, Any]:
         with self._open() as conn:
             rows = conn.execute("SELECT key, value_json FROM settings").fetchall()
-        return {**DEFAULT_SETTINGS, **{r["key"]: json.loads(r["value_json"]) for r in rows}}
+        return {r["key"]: json.loads(r["value_json"]) for r in rows}
+
+    def settings(self) -> dict[str, Any]:
+        raw = self.kept("settings", self._load_settings_rows)
+        return {**DEFAULT_SETTINGS, **raw}
 
     def has_setting(self, key: str) -> bool:
-        with self._open() as conn:
-            return conn.execute("SELECT 1 FROM settings WHERE key=?", (key,)).fetchone() is not None
+        raw = self.kept("settings", self._load_settings_rows)
+        return key in raw
 
     def update_settings(self, values: dict[str, Any]) -> dict[str, Any]:
         with self._write() as conn:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ from typing import Any, Iterator
 
 from .config import DEFAULT_LLM_ENDPOINT, DEFAULT_PROJECT_NAME, get_data_dir, sanitize_project_name
 from .kept import Kept
+from .lent import Lent
 from .pages import name_of, read_when
 
 SCHEMA_SQL = """
@@ -219,6 +221,10 @@ CREATE INDEX IF NOT EXISTS idx_tracks_piece_ver ON playlist_tracks(piece_id, pla
 CREATE INDEX IF NOT EXISTS idx_claims_piece ON extracted_claims(piece_id);
 CREATE INDEX IF NOT EXISTS idx_evidence_piece ON learning_evidence(piece_id);
 CREATE INDEX IF NOT EXISTS idx_connections_src ON connections_log(source_piece_id, status);
+CREATE INDEX IF NOT EXISTS idx_pieces_layer_active ON pieces(epistemic_layer, is_active);
+CREATE INDEX IF NOT EXISTS idx_connections_tgt ON connections_log(target_piece_id, status);
+CREATE INDEX IF NOT EXISTS idx_connections_status ON connections_log(status);
+CREATE INDEX IF NOT EXISTS idx_reply_drafts_piece ON reply_drafts(target_piece_id, created_at);
 """
 
 PIECE_METADATA_FIELDS = (
@@ -298,22 +304,32 @@ def _later(years: float) -> str:
 
 
 class CompanionDB:
-    """Thread-safe per-call SQLite manager for a single writing project."""
+    """Thread-safe SQLite manager for a single writing project. Its connections are lent for one call at a time."""
 
     def __init__(self, project_name: str = DEFAULT_PROJECT_NAME, data_dir: Path | None = None):
         self.data_dir = get_data_dir(data_dir)
         self.project_name = sanitize_project_name(project_name)
         self.db_path = project_db_path(self.project_name, self.data_dir)
-        self.kept = Kept(self._connect)
+        self._local = threading.local()
+        self._lent = Lent(self._connect)
+        self.kept = Kept(self._open_watch)
         self._made: set[str] = set()
         self.init_schema()
+
+    def _open_watch(self) -> sqlite3.Connection:
+        """Dedicated non-writing connection so PRAGMA data_version observes every commit."""
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0, isolation_level=None, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return conn
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=15.0, isolation_level=None, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA synchronous=FULL")  # every save is on the disk itself before it counts as saved
+        conn.execute("PRAGMA cache_size=-16384")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA mmap_size=134217728")
         return conn
 
     def make(self, schema: str) -> None:
@@ -324,32 +340,47 @@ class CompanionDB:
             self._made.add(schema)
 
     def close(self) -> None:
+        """Whatever is being written now is finished first, on its own connection."""
         self.kept.close()
+        self._lent.close()
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            yield conn
-            conn.execute("COMMIT")
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
+        with self._lent() as conn:
+            if conn.in_transaction:
+                depth = getattr(self._local, "sp_depth", 0) + 1
+                self._local.sp_depth = depth
+                sp = f"db_sp_{depth}"
+                conn.execute(f"SAVEPOINT {sp}")
+                try:
+                    yield conn
+                except Exception:
+                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                    raise
+                else:
+                    conn.execute(f"RELEASE SAVEPOINT {sp}")
+                finally:
+                    self._local.sp_depth = depth - 1
+                return
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                yield conn
+                conn.execute("COMMIT")
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
 
     @contextmanager
     def read(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
-        try:
+        with self._lent() as conn:
             yield conn
-        finally:
-            conn.close()
 
     def init_schema(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self.read() as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA_SQL)
             now = utc_now()
             for key, val in DEFAULT_SETTINGS.items():
@@ -400,13 +431,13 @@ class CompanionDB:
             stale.unlink()
         return dest
 
-    def get_settings(self) -> dict[str, Any]:
+    def _load_settings(self) -> list[tuple[str, str]]:
         with self.read() as conn:
-            rows = conn.execute("SELECT key, value_json FROM project_settings").fetchall()
-        out = dict(DEFAULT_SETTINGS)
-        for row in rows:
-            out[row["key"]] = json.loads(row["value_json"])
-        return out
+            return [(r["key"], r["value_json"]) for r in conn.execute("SELECT key, value_json FROM project_settings")]
+
+    def get_settings(self) -> dict[str, Any]:
+        """The caller's own copy, all the way down: what is changed in it is not changed for anybody else."""
+        return {**DEFAULT_SETTINGS, **{key: json.loads(value) for key, value in self.kept("settings", self._load_settings)}}
 
     def update_setting(self, key: str, value: Any) -> None:
         now = utc_now()
@@ -587,6 +618,54 @@ class CompanionDB:
     def get_playlist_tracks(self, piece_id: str, playlist_version: int | None = None) -> list[dict[str, Any]]:
         with self.read() as conn:
             return self._fetch_tracks(conn, piece_id, playlist_version)
+
+    def get_playlist_tracks_batch(self, items: list[tuple[str, int]]) -> dict[str, list[dict[str, Any]]]:
+        """Fetch latest-revision playlist tracks for multiple (piece_id, playlist_version) pairs in one query."""
+        if not items:
+            return {}
+        wanted = {pid: ver for pid, ver in items}
+        piece_ids = list(wanted)
+        out: dict[str, list[dict[str, Any]]] = {pid: [] for pid in piece_ids}
+        latest_rev: dict[tuple[str, int], tuple[int, str]] = {}
+        rows_by_key: dict[tuple[str, int, str], list[dict[str, Any]]] = {}
+        with self.read() as conn:
+            for start in range(0, len(piece_ids), 400):
+                chunk = piece_ids[start : start + 400]
+                placeholders = ",".join("?" * len(chunk))
+                rows = conn.execute(
+                    f"""
+                    SELECT rowid AS _track_rowid, * FROM playlist_tracks
+                    WHERE piece_id IN ({placeholders})
+                    ORDER BY piece_id ASC, position ASC, rowid ASC
+                    """,
+                    chunk,
+                ).fetchall()
+                for r in rows:
+                    pid = r["piece_id"]
+                    ver = int(r["playlist_version"])
+                    if wanted.get(pid) != ver:
+                        continue
+                    rev = r["revision_id"]
+                    rid = int(r["_track_rowid"])
+                    prev = latest_rev.get((pid, ver))
+                    if prev is None or rid > prev[0]:
+                        latest_rev[(pid, ver)] = (rid, rev)
+                    item = dict(r)
+                    item.pop("_track_rowid", None)
+                    rows_by_key.setdefault((pid, ver, rev), []).append(item)
+        for (pid, ver), (_, rev) in latest_rev.items():
+            out[pid] = rows_by_key.get((pid, ver, rev), [])
+        return out
+
+    def has_active_pieces(self, epistemic_layer: str | None = None) -> bool:
+        sql = "SELECT 1 FROM pieces p JOIN chapters c ON c.chapter_id = p.chapter_id WHERE p.is_active = 1 AND c.is_active = 1"
+        params: list[Any] = []
+        if epistemic_layer:
+            sql += " AND p.epistemic_layer = ?"
+            params.append(epistemic_layer)
+        sql += " LIMIT 1"
+        with self.read() as conn:
+            return conn.execute(sql, params).fetchone() is not None
 
     def get_playlist_versions(self, piece_id: str) -> list[dict[str, Any]]:
         with self.read() as conn:
@@ -1192,9 +1271,10 @@ class CompanionDB:
                     parts.append(line)
         return "\n".join(parts)
 
-    def build_chronology_view(self) -> dict[str, Any]:
+    def build_chronology_view(self, pieces: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Return pieces ordered chronologically while preserving uncertain dates and gaps."""
-        pieces = self.list_pieces(include_inactive=False, epistemic_layer="manuscript")
+        if pieces is None:
+            pieces = self.list_pieces(include_inactive=False, epistemic_layer="manuscript")
         keys = ("event_sort_key", "written_sort_key", "received_sort_key")
         # A writer who numbers time their own way ("1", "2.5") is left to it. Otherwise a date is read where one is written.
         calendar = all(p[k] is None or 1000 <= p[k] < 2200 for p in pieces for k in keys)

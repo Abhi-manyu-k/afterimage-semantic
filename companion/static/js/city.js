@@ -15,6 +15,7 @@ function dice(seed) {
 class Row {
   constructor(seed) {
     const canvas = typeof document === "undefined" ? new OffscreenCanvas(WIDE, HIGH) : Object.assign(document.createElement("canvas"), { width: WIDE, height: HIGH });
+    this.canvas = canvas;
     this.x = canvas.getContext("2d", { willReadFrequently: true });
     this.x.fillStyle = this.x.strokeStyle = "#fff";
     this.r = dice(seed);
@@ -238,8 +239,21 @@ export function build() {
   stand(mid, 260, 300, octagon, 1.5); stand(mid, 1260, 300, mosque, 0.98); stand(mid, 1980, 300, octagon, 1.12); stand(mid, 2520, 420, fort, 0.86); stand(mid, 3420, 300, tomb, 1.04);
   for (const x of [760, 1660, 2960, 3010, 3900]) mid.at(x, 130, (c) => palm(c, 0, 196 + (x % 41)));
   roofs(near, lamps);
-  const layers = [far, mid, near, lamps].map((l) => l.alpha());
+  const rows = [far, mid, near, lamps];
+  const a0 = rows[0].alpha();
+  const a1 = rows[1].alpha();
+  const a2 = rows[2].alpha();
+  const a3 = rows[3].alpha();
+  for (const l of rows) {
+    if (l.canvas) l.canvas.width = l.canvas.height = 0;
+  }
   const out = new Uint8Array(WIDE * HIGH * 4);
-  for (let i = 0; i < out.length; i += 4) for (let k = 0; k < 4; k++) out[i + k] = layers[k][i + 3];
+  for (let i = 0; i < out.length; i += 4) {
+    const a = i + 3;
+    out[i] = a0[a];
+    out[i + 1] = a1[a];
+    out[i + 2] = a2[a];
+    out[i + 3] = a3[a];
+  }
   return out;
 }

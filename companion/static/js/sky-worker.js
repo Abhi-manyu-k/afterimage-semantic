@@ -10,7 +10,7 @@ function pictures(list) {
   small ??= new SkyPainter(new OffscreenCanvas(1, 1));
   if (!small.gl) return list.map(() => null); // the page will make them
   return list.map(({ sky, light, w, h, detail, city }) => {
-    Object.assign(small.canvas, { width: w, height: h });
+    if (small.canvas.width !== w || small.canvas.height !== h) Object.assign(small.canvas, { width: w, height: h });
     return small.paint(sky, light, { w, h, detail, city }) ? small.canvas.transferToImageBitmap() : null;
   });
 }

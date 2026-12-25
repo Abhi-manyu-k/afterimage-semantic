@@ -334,6 +334,7 @@ async function tellModel(path, opts = {}) {
   const late = setTimeout(() => run.abort(), 8000);
   try { return setModel((await api(path, { ...opts, signal: run.signal })).model); } finally { clearTimeout(late); }
 }
+export const adoptModel = (model) => setModel(model);
 export const refreshModel = () => tellModel("/api/companion");
 
 /** Somebody has opened the companion: bring the model in now, while they think of what to say. */

@@ -5,6 +5,8 @@ let commands = [];
 let shown = [];
 let at = 0;
 let ticket = 0;
+let searchTimer = 0;
+let searchAbort = null;
 
 function draw() {
   $("palette-list").innerHTML = shown
@@ -15,24 +17,58 @@ function draw() {
   $(`pal-${at}`)?.scrollIntoView({ block: "nearest" });
 }
 
-async function look() {
+function select(next) {
+  if (!shown.length || next === at) return;
+  const prevEl = $(`pal-${at}`);
+  if (prevEl) prevEl.setAttribute("aria-selected", "false");
+  at = next;
+  const nextEl = $(`pal-${at}`);
+  if (nextEl) {
+    nextEl.setAttribute("aria-selected", "true");
+    nextEl.scrollIntoView({ block: "nearest" });
+  }
+  $("palette-input").setAttribute("aria-activedescendant", `pal-${at}`);
+}
+
+function cancelSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = 0;
+  if (searchAbort) { searchAbort.abort(); searchAbort = null; }
+}
+
+function look() {
   const q = $("palette-input").value.trim().toLowerCase();
   const mine = ++ticket;
+  cancelSearch();
   const usable = commands.filter((c) => !c.when || c.when());
   shown = q ? usable.filter((c) => q.split(/\s+/).every((w) => `${c.label} ${c.also || ""}`.toLowerCase().includes(w))) : usable;
   at = 0;
   if (q.length < 2) return draw();
   if (shown.length) draw();
-  const found = await api(`/api/search?q=${encodeURIComponent(q)}`);
-  if (mine !== ticket) return;
-  shown = [
-    ...shown,
-    ...found.days.slice(0, found.pieces.length ? 6 : 12).map((d) => ({ label: d.date === todayDate() ? "Today" : longDate(d.date, true), detail: d.excerpt, go: ["today", d.date] })),
-    ...found.figures.map((f) => ({ label: f.name, detail: "in your world", go: ["world", f.id] })),
-    ...found.stars.map((s) => ({ label: "A note in World", detail: s.excerpt, go: ["world", s.id] })),
-    ...found.pieces.map((p) => ({ label: p.title, detail: p.excerpt, go: ["book", p.piece_id] })),
-  ];
-  draw();
+  const local = shown;
+  searchTimer = setTimeout(() => {
+    searchTimer = 0;
+    searchAbort = new AbortController();
+    const { signal } = searchAbort;
+    attempt(async () => {
+      let found;
+      try {
+        found = await api(`/api/search?q=${encodeURIComponent(q)}`, { signal });
+      } catch (err) {
+        if (err?.name === "AbortError") return;
+        throw err;
+      }
+      if (mine !== ticket) return;
+      shown = [
+        ...local,
+        ...found.days.slice(0, found.pieces.length ? 6 : 12).map((d) => ({ label: d.date === todayDate() ? "Today" : longDate(d.date, true), detail: d.excerpt, go: ["today", d.date] })),
+        ...found.figures.map((f) => ({ label: f.name, detail: "in your world", go: ["world", f.id] })),
+        ...found.stars.map((s) => ({ label: "A note in World", detail: s.excerpt, go: ["world", s.id] })),
+        ...found.pieces.map((p) => ({ label: p.title, detail: p.excerpt, go: ["book", p.piece_id] })),
+      ];
+      draw();
+    });
+  }, 120);
 }
 
 export function initPalette({ list, goTo }) {
@@ -44,26 +80,26 @@ export function initPalette({ list, goTo }) {
     dialog.close();
     attempt(async () => (item.go ? goTo(...item.go) : item.run()));
   };
-  $("palette-input").addEventListener("input", () => attempt(look));
+  $("palette-input").addEventListener("input", look);
   $("palette-input").addEventListener("keydown", (e) => {
     if (e.isComposing) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      at = (at + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % Math.max(1, shown.length);
-      draw();
+      select((at + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % Math.max(1, shown.length));
     } else if (e.key === "Enter") { e.preventDefault(); choose(at); }
   });
   $("palette-list").addEventListener("mousemove", (e) => {
     const i = Number(e.target.closest("[data-i]")?.dataset.i ?? at);
-    if (i !== at) { at = i; draw(); }
+    if (i !== at) select(i);
   });
   $("palette-list").addEventListener("click", (e) => choose(Number(e.target.closest("[data-i]")?.dataset.i)));
   dialog.addEventListener("mousedown", (e) => { if (e.target === dialog) dialog.close(); });
+  dialog.addEventListener("close", cancelSearch);
 }
 
 export function openPalette() {
   if ($("palette").open) return $("palette").close();
   $("palette-input").value = "";
   $("palette").showModal();
-  attempt(look);
+  look();
 }
