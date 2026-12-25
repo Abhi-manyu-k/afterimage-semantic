@@ -55,6 +55,15 @@ class Lent:
                     return
         conn.close()
 
+    def shrink(self) -> None:
+        """Those waiting forget what they remember of the pages they read."""
+        with self._lock:
+            for conn in self._idle:
+                try:
+                    conn.execute("PRAGMA shrink_memory")
+                except sqlite3.Error:
+                    pass
+
     def close(self) -> None:
         """Those waiting are closed now, and those in use when they come back. Whoever still asks gets one of their own."""
         with self._lock:

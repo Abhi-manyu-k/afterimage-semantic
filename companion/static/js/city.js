@@ -13,8 +13,11 @@ function dice(seed) {
 
 /** Heights run up from the bottom of the canvas. Everything wraps round at the edges. */
 class Row {
-  constructor(seed) {
-    const canvas = typeof document === "undefined" ? new OffscreenCanvas(WIDE, HIGH) : Object.assign(document.createElement("canvas"), { width: WIDE, height: HIGH });
+  constructor(seed, scale = 1) {
+    this.scale = scale;
+    this.w = Math.max(1, Math.round(WIDE * scale));
+    this.h = Math.max(1, Math.round(HIGH * scale));
+    const canvas = typeof document === "undefined" ? new OffscreenCanvas(this.w, this.h) : Object.assign(document.createElement("canvas"), { width: this.w, height: this.h });
     this.canvas = canvas;
     this.x = canvas.getContext("2d", { willReadFrequently: true });
     this.x.fillStyle = this.x.strokeStyle = "#fff";
@@ -24,10 +27,10 @@ class Row {
   at(cx, half, draw) {
     for (const shift of [0, -WIDE, WIDE]) {
       if (cx + shift + half < 0 || cx + shift - half > WIDE) continue;
-      this.x.save(); this.x.setTransform(1, 0, 0, -1, cx + shift, HIGH); draw(this.x); this.x.restore();
+      this.x.save(); this.x.setTransform(this.scale, 0, 0, -this.scale, (cx + shift) * this.scale, this.h); draw(this.x); this.x.restore();
     }
   }
-  alpha() { return this.x.getImageData(0, 0, WIDE, HIGH).data; }
+  alpha() { return this.x.getImageData(0, 0, this.w, this.h).data; }
 }
 
 const box = (c, x, y, w, h) => c.fillRect(x, y, w, h);
@@ -228,9 +231,10 @@ function roofs(row, lamps) {
   row.at(2760, 200, (c) => { c.lineWidth = 1.1; c.globalAlpha = 0.7; c.beginPath(); c.moveTo(-96, 262); c.quadraticCurveTo(-20, 330, 22, 458); c.stroke(); c.globalAlpha = 1; shape(c, [[22, 482], [39, 462], [24, 441], [6, 461]]); shape(c, [[24, 443], [30, 431], [19, 432]]); });
 }
 
-/** The whole city as RGBA bytes, WIDE × HIGH. */
-export function build() {
-  const far = new Row(11), mid = new Row(29), near = new Row(47), lamps = new Row(5);
+/** The whole city as RGBA bytes, scaled from WIDE × HIGH. */
+export function buildScaled(scale = 1) {
+  const far = new Row(11, scale), mid = new Row(29, scale), near = new Row(47, scale), lamps = new Row(5, scale);
+  const w = far.w, h = far.h;
   const stand = (row, x, half, draw, s) => row.at(x, half, (c) => draw(c, s));
   ground(far, 34, 78, 74);
   stand(far, 430, 420, tomb, 1.42); stand(far, 1190, 330, tower, 1.36); stand(far, 1930, 360, mosque, 1.36); stand(far, 2700, 200, gateway, 1.62); stand(far, 3470, 560, fort, 1.24);
@@ -247,7 +251,7 @@ export function build() {
   for (const l of rows) {
     if (l.canvas) l.canvas.width = l.canvas.height = 0;
   }
-  const out = new Uint8Array(WIDE * HIGH * 4);
+  const out = new Uint8Array(w * h * 4);
   for (let i = 0; i < out.length; i += 4) {
     const a = i + 3;
     out[i] = a0[a];
@@ -255,5 +259,8 @@ export function build() {
     out[i + 2] = a2[a];
     out[i + 3] = a3[a];
   }
-  return out;
+  return { data: out, width: w, height: h };
 }
+
+/** The whole city as RGBA bytes, WIDE × HIGH. */
+export function build() { return buildScaled(1).data; }

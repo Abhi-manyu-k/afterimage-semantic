@@ -121,8 +121,10 @@ def _vector_norm(vec: Any) -> float:
 class EmbeddingManager:
     """Lazy offline neural embedding probe backed by deterministic multilingual TF-IDF vectors."""
 
-    def __init__(self, db: CompanionDB):
+    def __init__(self, db: CompanionDB, small_mem: bool = False):
         self.db = db
+        self._small_mem = small_mem
+        self._vec_cache_max = 512 if small_mem else _VEC_CACHE_MAX
         self._model_name = (os.environ.get("AFTERIMAGE_EMBEDDING_MODEL") or _MINILM_MODEL_NAME).strip() or _MINILM_MODEL_NAME
         if self._model_name == _MINILM_MODEL_NAME:
             self._neural_provider_key = "neural_minilm"
@@ -138,6 +140,11 @@ class EmbeddingManager:
         self._vec_cache: OrderedDict[tuple[str, str, str, str], tuple[Any, float]] = OrderedDict()
         self._vec_lock = threading.Lock()
 
+    def clear_caches(self) -> None:
+        """Drop in-memory vector and IDF caches to reclaim RAM."""
+        self.forget()
+        self.invalidate_idf()
+
     def _probe_neural(self) -> None:
         if self._probe_done:
             return
@@ -149,10 +156,15 @@ class EmbeddingManager:
             self._neural_reason = f"sentence-transformers unavailable locally ({exc.__class__.__name__}); using multilingual lexical fallback."
             return
         try:
+            from . import hardware
+
             # Never download from the network; load strictly from local cache.
+            kwargs: dict[str, Any] = {"local_files_only": True}
+            if self._small_mem and hardware.is_apple_silicon():
+                kwargs["device"] = "cpu"
             self._neural_model = sentence_transformers.SentenceTransformer(
                 self._model_name,
-                local_files_only=True,
+                **kwargs,
             )
             self._neural_reason = f"Loaded cached {self._model_name} offline."
         except Exception as exc:
@@ -257,7 +269,7 @@ class EmbeddingManager:
         with self._vec_lock:
             self._vec_cache[key] = entry
             self._vec_cache.move_to_end(key)
-            while len(self._vec_cache) > _VEC_CACHE_MAX:
+            while len(self._vec_cache) > self._vec_cache_max:
                 self._vec_cache.popitem(last=False)
         return entry
 

@@ -147,7 +147,7 @@ export class Talk {
     this.state = q(".talk-state");
     q(".talk-ask form").onsubmit = (e) => { e.preventDefault(); if (this.running && !this.input.value.trim()) this.stop(); else this.submit(); };
     this.input.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); this.submit(); } };
-    this.input.oninput = () => this.grow();
+    this.input.oninput = () => { this.grow(); typing(); };
     q(".talk-forget").onclick = () => attempt(async () => {
       this.stop();
       await api(this.where(), { method: "DELETE" });
@@ -328,7 +328,7 @@ function setModel(model) {
   talks.forEach((t) => { t.setConnected(model.enabled); t.setState(model); });
   const state = !model.enabled ? "off" : isWaking() ? "waking" : model.waking?.state === "failed" ? "failed" : model.ready ? "ready" : "away";
   if (document.body.dataset.model !== state) document.body.dataset.model = state;
-  if (isWaking() && !watching) watching = setTimeout(watch, 1000);
+  if (isWaking() && !watching && !document.hidden) watching = setTimeout(watch, 1000);
   return model;
 }
 
@@ -337,12 +337,18 @@ function setModel(model) {
 let beat = 0;
 async function watch() {
   watching = 0;
-  if (!isWaking()) return;
+  if (!isWaking() || document.hidden) return;
   if (++beat % 3) known.waking.seconds = Math.round((Date.now() - woke) / 1000);
   else await refreshModel().catch(() => {});
   talks.forEach((t) => t.setState(known));
-  if (isWaking() && !watching) watching = setTimeout(watch, 1000);
+  if (isWaking() && !watching && !document.hidden) watching = setTimeout(watch, 1000);
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (watching) { clearTimeout(watching); watching = 0; }
+  } else if (isWaking() && !watching) watching = setTimeout(watch, 1000);
+});
 
 async function tellModel(path, opts = {}) {
   const run = new AbortController();
@@ -354,6 +360,18 @@ export const refreshModel = () => tellModel("/api/companion");
 
 /** Somebody has opened the companion: bring the model in now, while they think of what to say. */
 export const wakeModel = () => tellModel("/api/companion/wake", { method: "POST" }).catch(() => {});
+
+/** On a small computer the model is put away when it isn't used for a while. Typing to it is using it, so it is told now and
+ *  then, and comes back if it had just gone. */
+let typed = 0;
+function typing() {
+  if (!known.small || !known.enabled || isWaking() || Date.now() - typed < 20_000) return;
+  typed = Date.now();
+  wakeModel();
+}
+
+/** Free the local model and listener memory immediately. */
+export const restModel = () => tellModel("/api/companion/rest", { method: "POST" });
 
 export async function connectModel(values) {
   const { model } = await send("POST", "/api/companion/connect", values);

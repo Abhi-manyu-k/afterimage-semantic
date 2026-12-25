@@ -295,10 +295,11 @@ class WaitingTest(unittest.TestCase):
         for gigabytes, own, places, disk in ((8.0, {}, "6", "0"), (8.0, {"LLAMA_ARG_CTX_CHECKPOINTS": "12"}, "12", "0"), (24.0, {}, None, "0")):
             with mock.patch.object(keeper, "memory_gb", return_value=gigabytes), mock.patch.dict("os.environ", own), \
                     mock.patch.object(keeper, "_answers", return_value=True), mock.patch.object(keeper.subprocess, "Popen") as started:
-                self.assertTrue(keeper._Helper().start(app, "http://127.0.0.1:11434/v1"))
+                self.assertTrue(keeper._Helper().start(app, "http://127.0.0.1:11434/v1", small_mem=keeper.small()))
             env = started.call_args.kwargs["env"]
             self.assertEqual((env.get("LLAMA_ARG_CTX_CHECKPOINTS"), env["OLLAMA_KV_CACHE_DISK_SIZE"]), (places, disk))
             self.assertEqual((env.get("LLAMA_ARG_CACHE_RAM"), env.get("OLLAMA_KV_CACHE_POLICY")), ("0", "lean") if gigabytes < 12 else (None, None))
+            self.assertNotIn("OLLAMA_KV_CACHE_TYPE", env)  # this one would change the answers
 
     # The app ------------------------------------------------------------------
 

@@ -11,7 +11,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from companion import embeddings
 from companion.app import AppContext
 from companion.db import CompanionDB
 from companion.embeddings import EmbeddingManager
@@ -178,7 +177,7 @@ class SteadyTest(unittest.TestCase):
         often = sys.getswitchinterval()
         self.addCleanup(sys.setswitchinterval, often)
         sys.setswitchinterval(1e-6)
-        with mock.patch.object(embeddings, "_VEC_CACHE_MAX", 8):
+        with mock.patch.object(near, "_vec_cache_max", 8):
             crowd = [threading.Thread(target=look, args=(n,)) for n in range(6)]
             for one in crowd:
                 one.start()

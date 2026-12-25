@@ -128,11 +128,11 @@ class WordsOnlyTest(unittest.TestCase):
         self.assertEqual(keeper._held(names | {"tiny:latest"}, "tiny"), "tiny:latest")
         self.assertEqual(keeper._held(names, "tin"), "")
         app = {"id": "ollama", "name": "Ollama", "program": "/bin/false"}
-        for lean, called in ((True, self.TWIN), (False, "tiny")):
+        for small, called in ((True, self.TWIN), (False, "tiny")):
             helper = keeper._Helper()
             with mock.patch.object(keeper, "_loaded", return_value=set()), mock.patch.object(keeper, "words_only", return_value=self.TWIN), \
                     mock.patch.object(keeper, "_answers", return_value=True), mock.patch.object(keeper, "_call") as call, mock.patch.object(helper, "say") as say:
-                helper.wake(app, "http://127.0.0.1:11434/v1", "tiny", lean=lean)
+                helper.wake(app, "http://127.0.0.1:11434/v1", "tiny", small_mem=small)
                 helper.rest()
             self.assertEqual([c.args[1]["model"] for c in call.call_args_list], [called, called])
             self.assertEqual(say.call_args, mock.call("ready", name="Ollama", model="tiny", called=called))
