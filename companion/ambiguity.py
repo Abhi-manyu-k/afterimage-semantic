@@ -68,6 +68,7 @@ def _find_private_note_leak(db: CompanionDB, piece: dict[str, Any]) -> tuple[dic
         return None
 
     all_pieces = db.list_pieces(include_inactive=False, epistemic_layer="manuscript")
+    public_token_docs: list[tuple[str, set[str]]] | None = None
     for other in all_pieces:
         if other["piece_id"] == piece["piece_id"]:
             continue
@@ -83,17 +84,22 @@ def _find_private_note_leak(db: CompanionDB, piece: dict[str, Any]) -> tuple[dic
         shared = sorted(cur_tokens & other_tokens)
         if len(shared) >= 2:
             # Verify those terms do not appear in earlier public correspondence by the note's author.
-            token_counts = {tok: 0 for tok in shared}
-            for pub in all_pieces:
-                if pub["piece_id"] in {piece["piece_id"], other["piece_id"]}:
+            if public_token_docs is None:
+                public_token_docs = [
+                    (pub["piece_id"], _distinctive_tokens(pub.get("body") or ""))
+                    for pub in all_pieces
+                    if pub["piece_id"] != piece["piece_id"]
+                    and pub["form"] != "note"
+                    and pub.get("delivery_status") not in {"private_only", "unsent_draft"}
+                ]
+            seen_pub: set[str] = set()
+            for pub_id, pub_toks in public_token_docs:
+                if pub_id == other["piece_id"]:
                     continue
-                if pub["form"] == "note" or pub.get("delivery_status") in {"private_only", "unsent_draft"}:
-                    continue
-                pub_toks = _distinctive_tokens(pub.get("body") or "")
                 for tok in shared:
-                    if tok in pub_toks:
-                        token_counts[tok] += 1
-            exclusive = [tok for tok in shared if token_counts[tok] == 0]
+                    if tok not in seen_pub and tok in pub_toks:
+                        seen_pub.add(tok)
+            exclusive = [tok for tok in shared if tok not in seen_pub]
             if len(exclusive) >= 2:
                 body = piece.get("body") or ""
                 other_body = other.get("body") or ""

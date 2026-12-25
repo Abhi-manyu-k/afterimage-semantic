@@ -59,10 +59,14 @@ class _Listening:
 
     def __init__(self, llm: LocalLLMClient, trouble: list[str]):
         self.llm, self.trouble, self.over = llm, trouble, False
+        self._used = False
 
     def generate(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         if self.over:
             return {"text": None}
+        if not self._used:
+            kwargs.setdefault("_skip_before", True)
+            self._used = True
         got = self.llm.generate(*args, **kwargs)
         if got.get("trouble"):
             self.trouble.append(got["trouble"])

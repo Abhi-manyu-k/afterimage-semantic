@@ -341,14 +341,15 @@ function renderBookReader() {
   readerShows = [m, state.orderMode];
   const view = $("book-reader-view");
   if (state.orderMode === "chronology") {
+    const byId = new Map(m.pieces.map((x) => [x.piece_id, x]));
     const blocks = (m.chronology.timeline || []).map((entry) => {
       if (entry.type === "gap") return `<div class="chron-gap">${esc(entry.note)}</div>`;
-      const p = m.pieces.find((x) => x.piece_id === entry.piece_id);
+      const p = byId.get(entry.piece_id);
       if (!p) return "";
       return renderReaderPieceHtml(p);
     });
     const undated = (m.chronology.undated_or_relative || []).map((u) => {
-      const p = m.pieces.find((x) => x.piece_id === u.piece_id);
+      const p = byId.get(u.piece_id);
       return p ? renderReaderPieceHtml(p) : "";
     });
     view.innerHTML =
@@ -504,9 +505,17 @@ function updateMetaSummary(piece) {
   $("m-written-read").textContent = !label || piece.written_sort_key !== null ? "" : piece.written_read ? `Read as ${piece.written_read.said}, for time order.` : "Kept as it is. There's no year in it to sort by.";
 }
 
-function updateEditorStats() {
+let scriptTimer = 0;
+function updateEditorStats(immediate = true) {
   $("editor-word-count").textContent = words(paper.words);
-  $("editor-scripts").textContent = detectScriptsClient($("piece-body").value);
+  clearTimeout(scriptTimer);
+  if (immediate) {
+    $("editor-scripts").textContent = detectScriptsClient($("piece-body").value);
+  } else {
+    scriptTimer = setTimeout(() => {
+      $("editor-scripts").textContent = detectScriptsClient($("piece-body").value);
+    }, 250);
+  }
 }
 
 function renderPlaylistEditor(piece) {
@@ -525,7 +534,6 @@ function renderPlaylistEditor(piece) {
   list.innerHTML = tracks.length
     ? tracks.map((t, i) => trackRowHtml(t, i, seenCounts)).join("")
     : `<p class="hint-text" style="margin-bottom:8px;">No tracks yet. Add a track title, artist, or annotation.</p>`;
-  bindTrackRowEvents();
 }
 
 function trackRowHtml(t, idx, seenCounts = {}) {
@@ -561,24 +569,6 @@ function readTracksFromDom() {
     status: row.querySelector(".tr-status").value,
     annotation: row.querySelector(".track-ann").value,
   }));
-}
-
-function bindTrackRowEvents() {
-  const list = $("playlist-tracks-list");
-  list.querySelectorAll(".track-row").forEach((row) => {
-    row.querySelector(".tr-up").addEventListener("click", () => {
-      if (row.previousElementSibling) list.insertBefore(row, row.previousElementSibling);
-      renumberTracks();
-    });
-    row.querySelector(".tr-down").addEventListener("click", () => {
-      if (row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
-      renumberTracks();
-    });
-    row.querySelector(".tr-del").addEventListener("click", () => {
-      row.remove();
-      renumberTracks();
-    });
-  });
 }
 
 function renumberTracks() {
@@ -1211,7 +1201,7 @@ function bindGlobalEvents() {
   });
 
   // Autosave bindings (silent, never interrupts).
-  $("piece-body").addEventListener("input", () => { paper.fit(); updateEditorStats(); scheduleAutosave(); });
+  $("piece-body").addEventListener("input", () => { paper.fit(); updateEditorStats(false); scheduleAutosave(); });
   for (const type of ["input", "keyup", "mouseup"]) $("piece-body").addEventListener(type, () => state.activePieceId && keepPlace(state.activePieceId, $("piece-body").selectionEnd));
   $("piece-title").addEventListener("input", scheduleAutosave);
   $("piece-form-select").addEventListener("change", async () => {
@@ -1228,7 +1218,24 @@ function bindGlobalEvents() {
     el.addEventListener("change", scheduleAutosave);
   });
 
-  // Playlist controls
+  // Playlist controls (event delegation avoids duplicate listeners per row)
+  $("playlist-tracks-list").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tr-up, .tr-down, .tr-del");
+    if (!btn) return;
+    const row = btn.closest(".track-row");
+    if (!row) return;
+    const list = $("playlist-tracks-list");
+    if (btn.classList.contains("tr-up")) {
+      if (row.previousElementSibling) list.insertBefore(row, row.previousElementSibling);
+      renumberTracks();
+    } else if (btn.classList.contains("tr-down")) {
+      if (row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
+      renumberTracks();
+    } else if (btn.classList.contains("tr-del")) {
+      row.remove();
+      renumberTracks();
+    }
+  });
   $("btn-add-track").addEventListener("click", () => {
     const list = $("playlist-tracks-list");
     const idx = list.querySelectorAll(".track-row").length;
@@ -1236,7 +1243,6 @@ function bindGlobalEvents() {
     tmp.innerHTML = trackRowHtml({ title: "", artist: "", status: "present", annotation: "" }, idx);
     const node = tmp.firstElementChild;
     list.appendChild(node);
-    bindTrackRowEvents();
     node.querySelector(".tr-title").focus();
   });
   $("btn-save-playlist").addEventListener("click", async () => {

@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS world_stars (
     deleted_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_world_stars_print ON world_stars(fingerprint);
+CREATE INDEX IF NOT EXISTS idx_world_stars_owner_q ON world_stars(owner_id, question_key);
+CREATE INDEX IF NOT EXISTS idx_world_stars_deleted ON world_stars(deleted_at);
 CREATE TABLE IF NOT EXISTS world_figures (
     figure_id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -54,6 +56,7 @@ CREATE TABLE IF NOT EXISTS world_figures (
     updated_at TEXT NOT NULL,
     deleted_at TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_world_figures_deleted ON world_figures(deleted_at);
 CREATE TABLE IF NOT EXISTS world_links (
     figure_id TEXT NOT NULL,
     star_id TEXT NOT NULL,
@@ -211,13 +214,19 @@ def spoken(name: str, kind: str) -> str:
     return f"the {name}" if plain else name
 
 
+_HAS_LETTER_RE = re.compile(r"[^\W\d_]")
+_WORD_RE = re.compile(rf"[{_MARK}]+")
+_EVERYDAY_RE = re.compile(r"\b[a-z][a-z'’-]+\b")
+_POSSESSIVE_RE = re.compile(r"[’']s$")
+
+
 @lru_cache(maxsize=20_000)
 def lines_of(text: str) -> tuple[tuple[str, int, int], ...]:
     """Each sentence, and which paragraph it is in. Kept, because the same pages are read again and again."""
     out = []
     for sentence, start, end in split_sentences_with_spans(text):
         line = " ".join(_BULLET.sub("", sentence).split())
-        if re.search(r"[^\W\d_]", line):
+        if _HAS_LETTER_RE.search(line):
             # The mark that closes a quotation belongs to the sentence before it.
             while text[end:end + 1] in tuple("”’\"'»") and text[end:end + 1]:
                 line, end = line + text[end], end + 1
@@ -249,22 +258,46 @@ def mentions(name: str, kind: str = "") -> re.Pattern[str]:
     return re.compile(rf"(?<![{_MARK}]){found}(?![{_MARK}])", flags)
 
 
+@lru_cache(maxsize=4000)
+def _mention_spec(name: str, kind: str = "") -> tuple[re.Pattern[str], str, bool]:
+    pattern = mentions(name, kind)
+    article = _ARTICLE.match(name)
+    rest = name[article.end():] if article else name
+    case_sensitive = any(ch.isupper() for ch in rest) and kind != "thing"
+    needle = (rest if case_sensitive else rest.lower()) if rest.isascii() else ""
+    return pattern, needle, case_sensitive
+
+
+def _text_mentions(text: str, name: str, kind: str = "") -> bool:
+    if not text:
+        return False
+    pattern, needle, case_sensitive = _mention_spec(name, kind)
+    if needle and needle not in (text if case_sensitive else text.lower()):
+        return False
+    return pattern.search(text) is not None
+
+
 def _words(text: str) -> list[str]:
-    return re.findall(rf"[{_MARK}]+", text.casefold().replace("’", "").replace("'", ""))
+    return _WORD_RE.findall(text.casefold().replace("’", "").replace("'", ""))
 
 
 class Heard:
     """What one text says, worked out once and kept: its lines, who it names, and what in it looks like a name. A book is
     read again after every change, and nearly all of it is the same as before."""
 
-    __slots__ = ("text", "_lines", "_sentences", "_names", "_says", "_own", "_capitals", "_everyday", "_places", "_keys", "_runs")
+    __slots__ = ("text", "_lower", "_lines", "_sentences", "_names", "_says", "_own", "_capitals", "_everyday", "_places", "_keys", "_runs")
 
     def __init__(self, text: str):
         self.text = text
-        self._lines = self._sentences = self._capitals = self._everyday = self._places = self._keys = self._runs = None
+        self._lower = self._lines = self._sentences = self._capitals = self._everyday = self._places = self._keys = self._runs = None
         self._names: dict[tuple[str, str], bool] = {}
         self._says: dict[tuple[str, str], frozenset[int]] = {}
         self._own: dict[tuple[str, str], tuple[tuple[int, str, str, int], ...]] = {}
+
+    def _text_lower(self) -> str:
+        if self._lower is None:
+            self._lower = self.text.lower()
+        return self._lower
 
     @property
     def lines(self) -> tuple[tuple[str, int, int], ...]:
@@ -281,7 +314,11 @@ class Heard:
     def names(self, name: str, kind: str = "") -> bool:
         key = (name, kind)
         if key not in self._names:
-            self._names[key] = mentions(name, kind).search(self.text) is not None
+            pattern, needle, case_sensitive = _mention_spec(name, kind)
+            if needle and needle not in (self.text if case_sensitive else self._text_lower()):
+                self._names[key] = False
+            else:
+                self._names[key] = pattern.search(self.text) is not None
         return self._names[key]
 
     def says(self, name: str, kind: str = "") -> frozenset[int]:
@@ -324,7 +361,7 @@ class Heard:
     def everyday(self) -> Counter[str]:
         """Words it uses without a capital."""
         if self._everyday is None:
-            self._everyday = Counter(sys.intern(word) for word in re.findall(r"\b[a-z][a-z'’-]+\b", self.text))
+            self._everyday = Counter(sys.intern(word) for word in _EVERYDAY_RE.findall(self.text))
         return self._everyday
 
     @property
@@ -335,7 +372,7 @@ class Heard:
             for sentence in self.sentences:
                 clean = sentence.lstrip(" \t\"'“‘(*_-–—>#")
                 for m in _CAPITAL.finditer(clean):
-                    name = re.sub(r"[’']s$", "", m.group(0))
+                    name = _POSSESSIVE_RE.sub("", m.group(0))
                     self._capitals[name, m.start() == 0 or clean[: m.start()].rstrip().endswith(("“", '"', ":", "—"))] += 1
         return self._capitals
 
@@ -346,7 +383,7 @@ class Heard:
             found, flat = set(), " ".join(self.text.split())
             for m in _CAPITAL.finditer(flat):
                 name = m.group(0)
-                if name.casefold().split()[0] in _NOT_NAMES or name.isupper() or re.search(r"[’']s$", name) or flat[m.end():m.end() + 2] in ("’s", "'s"):
+                if name.casefold().split()[0] in _NOT_NAMES or name.isupper() or _POSSESSIVE_RE.search(name) or flat[m.end():m.end() + 2] in ("’s", "'s"):
                     continue
                 if _INTO.search(flat[max(0, m.start() - 48):m.start()]):
                     found.add(name)
@@ -493,6 +530,11 @@ class Reading:
         self.again = Again(self.stars)
         self.links = world.linked(self.stars, self.figures, self.again)
         self.star = {star["star_id"]: star for star in self.stars}
+        answers_by_owner: dict[str, list[dict[str, str]]] = defaultdict(list)
+        for s in reversed(self.stars):
+            if s["question_key"] and s["owner_id"]:
+                answers_by_owner[s["owner_id"]].append({"question": s["question"], "body": s["body"]})
+        self.answers_by_owner: dict[str, list[dict[str, str]]] = answers_by_owner
         self._threads: list[dict[str, Any]] | None = None
         self._names: list[dict[str, Any]] | None = None
         self._ends: list[dict[str, Any]] | None = None
@@ -560,7 +602,15 @@ class World:
         with self.db.read() as conn:
             if any(conn.execute(f"SELECT 1 FROM {table} WHERE deleted_at IS NULL LIMIT 1").fetchone() for table in ("world_stars", "world_figures")):
                 return False
-        return not self.pieces()
+            cur = conn.execute(
+                """SELECT p.body, p.city FROM pieces p JOIN chapters c ON c.chapter_id = p.chapter_id
+                   WHERE p.is_active = 1 AND c.is_active = 1 AND p.epistemic_layer = 'manuscript'
+                     AND (p.body != '' OR COALESCE(p.city, '') != '')"""
+            )
+            for row in cur:
+                if (row["body"] or "").strip() or (row["city"] or "").strip():
+                    return False
+        return True
 
     def figures(self) -> list[dict[str, Any]]:
         with self.db.read() as conn:
@@ -587,15 +637,31 @@ class World:
         out, called_as = {}, dict(called)
         again = again or Again([])
         for star in stars:
-            texts = [heard(t) for t in (star["title"], star["body"], star.get("also", "")) if t]
+            body_text = star["body"]
+            title_text = star["title"]
+            also_text = star.get("also", "")
+            body_heard = heard(body_text) if body_text else None
             here = []
             for figure_id, names in called:
                 state = chosen.get((star["star_id"], figure_id))
-                if star["owner_id"] == figure_id or star["question_key"] == f"pair-{figure_id}" or state == "on" or (state != "off" and any(t.names(*n) for n in names for t in texts)):
+                if (
+                    star["owner_id"] == figure_id
+                    or star["question_key"] == f"pair-{figure_id}"
+                    or state == "on"
+                    or (
+                        state != "off"
+                        and any(
+                            (body_heard is not None and body_heard.names(*n))
+                            or (title_text and _text_mentions(title_text, *n))
+                            or (also_text and _text_mentions(also_text, *n))
+                            for n in names
+                        )
+                    )
+                ):
                     here.append(figure_id)
             if same := again.lines.get(star["star_id"]):  # a line that is on a page now has been counted there
-                title, page = heard(star["title"]), heard(star["body"])
-                here = [i for i in here if chosen.get((star["star_id"], i)) == "on" or any(title.names(*n) or page.says(*n) - same for n in called_as[i])]
+                page = body_heard if body_heard is not None else heard("")
+                here = [i for i in here if chosen.get((star["star_id"], i)) == "on" or any((title_text and _text_mentions(title_text, *n)) or page.says(*n) - same for n in called_as[i])]
             out[star["star_id"]] = here
         for star_id, pages in again.pages.items():
             there = {i for page in pages for i in out[page]}
@@ -671,7 +737,7 @@ class World:
         called = {f["figure_id"]: [(n, f["kind"]) for n in (f["name"], *f["aliases"]) if n] if f["kind"] != "law" else [] for f in figures}
 
         def names(figure_id: str, text: str) -> bool:
-            return bool(text) and any(heard(text).names(*n) for n in called[figure_id])
+            return bool(text) and any(_text_mentions(text, *n) for n in called[figure_id])
 
         with self.db.read() as conn:
             tied = {(r["star_id"], r["figure_id"]) for r in conn.execute("SELECT * FROM world_links WHERE state='on'")}
@@ -700,18 +766,30 @@ class World:
             whose = {i for i in here if star["owner_id"] == i or (star["star_id"], i) in tied or names(i, star["title"]) or names(i, star.get("from", ""))}
             opening = next((line for n, (line, _, _) in enumerate(lines) if n not in same and len(line.split()) >= 4), "")
             for x, a in enumerate(here):
+                sa = says[a]
                 for b in here[x + 1:]:
-                    both = says[a] & says[b]
+                    sb = says[b]
+                    both = sa & sb
                     if star["question_key"] in (f"pair-{a}", f"pair-{b}"):
                         join(a, b, 0, " ".join(star["body"].split()), star, label)
                     elif both:
                         join(a, b, 1, lines[min(both, key=lambda n: abs(len(lines[n][0]) - 90))][0], star, label)
-                    elif whose & {a, b} and (told := says[b] if a in whose else says[a]):
+                    elif whose & {a, b} and (told := sb if a in whose else sa):
                         join(a, b, 1 if star["owner_id"] else 2, lines[min(told, key=lambda n: abs(len(lines[n][0]) - 90))][0], star, label)
-                    elif close := [min(n, m) for n in says[a] for m in says[b] if abs(n - m) == 1 and lines[n][2] == lines[m][2]]:
-                        join(a, b, 2, f"{lines[min(close)][0]} {lines[min(close) + 1][0]}", star, label)
-                    elif opening and star.get("from") and ({a, b} & whose) and any(names(i, f"{star['to']}\n{star['place']}") for i in {a, b} - whose):
-                        join(a, b, 3, opening, star, label)  # one wrote to the other, or wrote from there
+                    else:
+                        best_close = None
+                        if sa and sb:
+                            for n in sa:
+                                if (n - 1) in sb and lines[n][2] == lines[n - 1][2]:
+                                    if best_close is None or n - 1 < best_close:
+                                        best_close = n - 1
+                                if (n + 1) in sb and lines[n][2] == lines[n + 1][2]:
+                                    if best_close is None or n < best_close:
+                                        best_close = n
+                        if best_close is not None:
+                            join(a, b, 2, f"{lines[best_close][0]} {lines[best_close + 1][0]}", star, label)
+                        elif opening and star.get("from") and ({a, b} & whose) and any(names(i, f"{star['to']}\n{star['place']}") for i in {a, b} - whose):
+                            join(a, b, 3, opening, star, label)  # one wrote to the other, or wrote from there
         out = []
         for (a, b), lines_ in found.items():
             best = sorted(sorted(lines_, key=lambda e: e["at"], reverse=True), key=lambda e: e["rank"])
@@ -737,28 +815,32 @@ class World:
         dismissed = {n.casefold() for n, r in known.items() if r["status"] == "no"}
         texts = [s["body"] for s in stars]
         found = dict(find_names(texts, [s["hints"] for s in stars]))
+        found_words = {w for other in found for w in other.split()}
         places = {h for s in stars if s["source"] == "piece" for h in s["hints"]}
         for name, count in find_places(texts).items():
-            if name not in found and not any(set(name.split()) & set(other.split()) for other in found):
+            words = name.split()
+            if name not in found and found_words.isdisjoint(words):
                 found[name] = count
+                found_words.update(words)
                 places.add(name)
             elif name in found and count * 2 > found[name]:
                 places.add(name)
+        pages = [heard(t) for t in texts]
         for name, row in known.items():
             if row["status"] in ("found", "asked") and name not in found:
-                found[name] = sum(heard(t).names(name) for t in texts)
+                found[name] = sum(page.names(name) for page in pages)
         out = []
         for name, count in found.items():
             if not count or name.casefold() in taken or name.casefold() in dismissed:
                 continue
             out.append({"name": name, "count": count, "kind": known.get(name, {}).get("kind", "") or ("place" if name in places else "")})
-        return [{**c, "line": self.line_with(c["name"], texts)} for c in sorted(out, key=lambda c: (-c["count"], c["name"]))[:40]]
+        return [{**c, "line": self.line_with(c["name"], texts, pages=pages)} for c in sorted(out, key=lambda c: (-c["count"], c["name"]))[:40]]
 
     @staticmethod
-    def line_with(name: str, texts: list[str]) -> str:
+    def line_with(name: str, texts: list[str], pages: list[Heard] | None = None) -> str:
         pattern = mentions(name)
         best = ""
-        for page in (heard(t) for t in texts):
+        for page in (pages if pages is not None else (heard(t) for t in texts)):
             for sentence in page.sentences if page.names(name) else ():
                 line = sentence.strip()
                 if pattern.search(line) and (not best or abs(len(line) - 80) < abs(len(best) - 80)):
@@ -1059,18 +1141,32 @@ class World:
     def on_page(self, piece_id: str) -> list[dict[str, Any]]:
         """Who and what a page is about, with what the writer has already worked out about each. Only where there is something."""
         now = self.now()
-        stars, figures = now.stars, now.figures
-        page = now.star.get(piece_id) or next((p for p in self.pieces() if p["star_id"] == piece_id), None)
+        figures = now.figures
+        page = now.star.get(piece_id)
         if page is None:
-            return []
-        here = now.links.get(piece_id) or self.linked([page], figures)[piece_id]
+            raw = self.db.get_piece(piece_id, include_tracks=False)
+            if raw is None or not raw.get("is_active") or raw.get("epistemic_layer") != "manuscript":
+                return []
+            body = (raw["body"] or "").strip()
+            where = " ".join((raw["city"] or "").split())
+            if not (body or where):
+                return []
+            page = {
+                "star_id": raw["piece_id"], "body": body, "title": raw["title"] or raw["subject"] or "", "source": "piece", "source_ref": "",
+                "hints": [where] if 1 < len(where) <= 48 else [], "owner_id": "", "question_key": "", "question": "",
+                "fingerprint": fingerprint(body) if body else "", "created_at": raw["created_at"], "updated_at": raw["updated_at"], "deleted_at": None,
+                "also": "\n".join(x for x in (where, raw["displayed_sender"], raw["addressee"]) if x),
+                "form": raw["form"], "from": raw["displayed_sender"] or "", "to": raw["addressee"] or "", "place": where,
+            }
+        here = set(now.links.get(piece_id) or self.linked([page], figures)[piece_id])
         out = []
         for f in figures:
-            if f["figure_id"] not in here:
+            fid = f["figure_id"]
+            if fid not in here:
                 continue
-            said = [{"question": s["question"], "body": s["body"]} for s in reversed(stars) if s["owner_id"] == f["figure_id"] and s["question_key"]]
+            said = now.answers_by_owner.get(fid)
             if said:
-                out.append({"id": f["figure_id"], "name": f["name"], "kind": f["kind"], "said": said})
+                out.append({"id": fid, "name": f["name"], "kind": f["kind"], "said": said})
         return out
 
     def settle(self, piece_id: str) -> dict[str, Any]:

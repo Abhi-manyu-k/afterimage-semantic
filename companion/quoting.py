@@ -18,33 +18,67 @@ def _plain(word: str) -> str:
     return word.casefold().replace("’", "'")
 
 
-def as_written(said: str, page: str) -> str:
-    """The page's own words for something quoted from memory, or "" if there is nothing like it on the page."""
-    want = [_plain(w) for w in _WORD.findall(said)]
+def _index_page(page: str) -> tuple[list[tuple[int, int, str]], list[str], dict[str, list[int]]]:
     here = [(m.start(), m.end(), _plain(m.group())) for m in _WORD.finditer(page)]
+    words = [w for _, _, w in here]
+    positions: dict[str, list[int]] = {}
+    for i, w in enumerate(words):
+        positions.setdefault(w, []).append(i)
+    return here, words, positions
+
+
+def _as_written_indexed(
+    said: str,
+    page: str,
+    index: tuple[list[tuple[int, int, str]], list[str], dict[str, list[int]]],
+) -> str:
+    want = [_plain(w) for w in _WORD.findall(said)]
+    here, words, positions = index
     if not want or not here:
         return ""
-    words = [w for _, _, w in here]
     n = len(want)
+    total = len(words)
+    has_tail_punct = said.rstrip()[-1:] in ".?!…।۔؟"
 
     def cut(i: int, j: int) -> str:
         end = here[j - 1][1]
         # The full stop or question mark belongs to the line, if the quotation had one.
-        while end < len(page) and page[end] in ".?!…।۔؟" and said.rstrip()[-1:] in ".?!…।۔؟":
-            end += 1
+        if has_tail_punct:
+            while end < len(page) and page[end] in ".?!…।۔؟":
+                end += 1
         return " ".join(page[here[i][0]:end].split())
 
-    for i in range(len(words) - n + 1):
-        if words[i] == want[0] and words[i:i + n] == want:
+    for i in positions.get(want[0], ()):
+        if i + n <= total and words[i:i + n] == want:
             return cut(i, i + n)
     if n < 3:
         return ""
     best, where = 0.0, (0, 0)
     wanted = set(want)
-    for i in range(len(words)):
-        for size in {n, n - 1, n + 1}:
+    min_overlap = 0.5 * n
+    # Only candidate window starts containing at least min_overlap distinct words from `want` can qualify.
+    counts: dict[int, int] = {}
+    for w in wanted:
+        occs = positions.get(w)
+        if not occs:
+            continue
+        last_start = -1
+        for pos in occs:
+            lo = pos - n
+            if lo < 0:
+                lo = 0
+            if lo <= last_start:
+                lo = last_start + 1
+            for start in range(lo, pos + 1):
+                counts[start] = counts.get(start, 0) + 1
+            last_start = pos
+    sizes = tuple({n, n - 1, n + 1})
+    for i in sorted(k for k, c in counts.items() if c >= min_overlap):
+        for size in sizes:
+            if size < 2 or i + size > total:
+                continue
             window = words[i:i + size]
-            if len(window) < size or size < 2 or len(wanted.intersection(window)) < 0.5 * n:
+            if len(wanted.intersection(window)) < min_overlap:
                 continue
             alike = SequenceMatcher(None, want, window, autojunk=False).ratio()
             if alike > best:
@@ -52,19 +86,32 @@ def as_written(said: str, page: str) -> str:
     return cut(*where) if best >= CLOSE else ""
 
 
-def _settle(opened: str, inside: str, closed: str, page: str) -> str:
-    if len(_WORD.findall(inside)) < 2:
+def as_written(said: str, page: str) -> str:
+    """The page's own words for something quoted from memory, or "" if there is nothing like it on the page."""
+    return _as_written_indexed(said, page, _index_page(page))
+
+
+def _settle(
+    opened: str,
+    inside: str,
+    closed: str,
+    page: str,
+    index: tuple[list[tuple[int, int, str]], list[str], dict[str, list[int]]] | None = None,
+) -> str:
+    word_count = len(_WORD.findall(inside))
+    if word_count < 2:
         return opened + inside + closed
-    real = as_written(inside, page)
+    real = _as_written_indexed(inside, page, index if index is not None else _index_page(page))
     if real:
         tail = inside.rstrip()[-1:]  # a comma that the sentence around it needed stays inside the marks
         return f"“{real}{',' if tail == ',' else ''}”"
-    return inside if len(_WORD.findall(inside)) >= 3 else opened + inside + closed
+    return inside if word_count >= 3 else opened + inside + closed
 
 
 def true_quotes(events: Iterable[dict[str, Any]], page: str) -> Iterator[dict[str, Any]]:
     """Pass a streamed reply on, with everything in quotation marks checked against the page."""
     held = ""
+    page_index: tuple[list[tuple[int, int, str]], list[str], dict[str, list[int]]] | None = None
     for event in events:
         if "text" not in event:
             if held and ("done" in event or "error" in event):
@@ -86,7 +133,9 @@ def true_quotes(events: Iterable[dict[str, Any]], page: str) -> Iterator[dict[st
                     continue
                 out, held = out + held[:at], held[at:]
                 break
-            out += held[:at] + _settle(held[at], held[at + 1:shut], held[shut], page)
+            if page_index is None:
+                page_index = _index_page(page)
+            out += held[:at] + _settle(held[at], held[at + 1:shut], held[shut], page, page_index)
             held = held[shut + 1:]
         if out:
             yield {**event, "text": out}

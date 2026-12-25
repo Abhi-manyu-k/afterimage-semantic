@@ -12,7 +12,8 @@ export async function api(path, opts = {}) {
   let res;
   try {
     res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
-  } catch {
+  } catch (err) {
+    if (err?.name === "AbortError") throw err;
     throw new Error("Afterimage has stopped running. Reopen the app; this page is kept on your Mac.");
   }
   if (!res.ok) {

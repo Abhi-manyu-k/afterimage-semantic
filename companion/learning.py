@@ -484,7 +484,7 @@ def recompute_preferences(db: CompanionDB) -> list[dict[str, Any]]:
     return list_preferences(db)
 
 
-def list_preferences(db: CompanionDB) -> list[dict[str, Any]]:
+def _load_preferences(db: CompanionDB) -> list[dict[str, Any]]:
     with db.read() as conn:
         rows = conn.execute(
             "SELECT * FROM preference_rules ORDER BY confidence DESC, updated_at DESC"
@@ -497,6 +497,11 @@ def list_preferences(db: CompanionDB) -> list[dict[str, Any]]:
         item["earlier_voice_snapshot"] = json.loads(item["earlier_voice_snapshot_json"] or "[]")
         out.append(item)
     return out
+
+
+def list_preferences(db: CompanionDB) -> list[dict[str, Any]]:
+    cached = db.kept("preferences", lambda: _load_preferences(db))
+    return [dict(item) for item in cached]
 
 
 def deactivate_evidence(db: CompanionDB, evidence_id: str) -> list[dict[str, Any]]:

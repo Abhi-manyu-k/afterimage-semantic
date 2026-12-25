@@ -46,7 +46,14 @@ function adopt(state) {
 
 const DRAW = { loose: drawLoose, order: drawOrder, read: drawReading, write: () => {}, sort: () => {} };
 
+let textured = false;
 function show(next) {
+  if (!textured) {
+    textured = true;
+    const root = $("letters");
+    root.style.setProperty("--grain", grain());
+    root.style.setProperty("--lattice", lattice());
+  }
   const before = view;
   view = next;
   $("letters").dataset.view = room.ready ? view : "begin";
@@ -343,7 +350,7 @@ function drawSheet() {
 
 /** Writing brings the light up and sends everything else away. */
 function busy() {
-  const n = countWords(piece.body);
+  const n = paper ? paper.words : countWords(piece.body);
   $("letter-count").textContent = n ? words(n) : "";
   sky.setLight(0.42 + 0.6 * Math.min(1, n / 260), { seconds: 2 });
   document.body.classList.add("writing");
@@ -552,7 +559,7 @@ function dragging(e) {
   if (!card || e.button || view !== "order") return;
   const id = card.dataset.id;
   const start = { x: e.clientX, y: e.clientY };
-  let ghost = null, before = null, raf = 0, last = e;
+  let ghost = null, halfW = 0, before = null, raf = 0, last = e;
   const scroller = $("letters-order");
   const aim = () => {
     raf = 0;
@@ -572,16 +579,17 @@ function dragging(e) {
     last = m;
     if (!ghost) {
       if (Math.hypot(m.clientX - start.x, m.clientY - start.y) < 7) return;
+      halfW = card.offsetWidth / 2;
       ghost = card.cloneNode(true);
       const was = card.querySelectorAll("canvas"), now = ghost.querySelectorAll("canvas");
       was.forEach((c, i) => now[i].getContext("2d").drawImage(c, 0, 0));
       ghost.classList.add("ghost");
-      ghost.style.width = `${card.offsetWidth}px`;
+      ghost.style.width = `${halfW * 2}px`;
       $("letters").append(ghost);
       card.classList.add("lifted");
       document.body.classList.add("dragging");
     }
-    ghost.style.transform = `translate(${m.clientX - card.offsetWidth / 2}px, ${m.clientY - 40}px) rotate(2deg)`;
+    ghost.style.transform = `translate(${m.clientX - halfW}px, ${m.clientY - 40}px) rotate(2deg)`;
     if (!raf) raf = requestAnimationFrame(aim);
   };
   const stop = (drop) => {
@@ -809,9 +817,6 @@ export const foldLetter = () => { if (view === "write") fold(); };
 
 export function initLetters(deps) {
   ({ sky, goTo, openSettings } = deps);
-  const root = $("letters");
-  root.style.setProperty("--grain", grain());
-  root.style.setProperty("--lattice", lattice());
   talk = new Talk($("letter-talk"), { where: () => `/api/letters/${piece.id}/talk`, before: saveLetter, settings: openSettings, asks: ASKS, hint: "Say something about this one" });
   talkAll = new Talk($("book-talk"), { where: () => "/api/letters/all/talk", before: saveLetter, settings: openSettings, asks: ASKS_ALL, hint: "Ask about everything you've written" });
   talkAll.answered = (ask, text, reply) => {

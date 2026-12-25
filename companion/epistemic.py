@@ -105,14 +105,17 @@ def analyze_perspective(
     """Compute what a correspondent could know, may suspect, reader knows, and what stays private."""
     persp_norm = _norm_name(perspective)
     all_pieces = db.list_pieces(include_inactive=False, epistemic_layer="manuscript")
-    # Attach current tracks for playlists.
+    # Attach current tracks for playlists in a single batch query.
+    playlist_items = [
+        (row["piece_id"], row["current_playlist_version"])
+        for row in all_pieces
+        if row["form"] == "playlist"
+    ]
+    tracks_by_piece = db.get_playlist_tracks_batch(playlist_items) if playlist_items else {}
     by_id: dict[str, dict[str, Any]] = {}
     reader_pos: dict[str, int] = {}
     for idx, row in enumerate(all_pieces):
-        if row["form"] == "playlist":
-            row["tracks"] = db.get_playlist_tracks(row["piece_id"], row["current_playlist_version"])
-        else:
-            row["tracks"] = []
+        row["tracks"] = tracks_by_piece.get(row["piece_id"], []) if row["form"] == "playlist" else []
         by_id[row["piece_id"]] = row
         reader_pos[row["piece_id"]] = idx
 
@@ -508,12 +511,16 @@ def draft_reply_in_voice(
         }
         draft_tokens = {t.lower() for t in _tok_re.findall(gen["text"])}
         seen_forbidden_base: set[str] = set()
+        forbidden_bases: list[str] = []
         for fid in forbidden_ids:
             base_pid = fid.split("@", 1)[0]
             if base_pid in seen_forbidden_base:
                 continue
             seen_forbidden_base.add(base_pid)
-            f_piece = db.get_piece(base_pid, include_tracks=False)
+            forbidden_bases.append(base_pid)
+        pieces_by_id = {p["piece_id"]: p for p in db.list_pieces(include_inactive=True)} if forbidden_bases else {}
+        for base_pid in forbidden_bases:
+            f_piece = pieces_by_id.get(base_pid)
             if not f_piece:
                 continue
             f_tokens = {

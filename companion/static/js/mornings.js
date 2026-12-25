@@ -83,30 +83,47 @@ export async function showMornings() {
   runSearch();
 }
 
-async function runSearch() {
+let searchTimer = 0;
+let searchAbort = null;
+
+function runSearch(immediate = true) {
+  clearTimeout(searchTimer);
+  searchTimer = 0;
+  if (searchAbort) { searchAbort.abort(); searchAbort = null; }
   const q = $("mornings-search").value.trim();
   $("mornings-found").classList.toggle("hidden", !q);
   $("mornings-year").classList.toggle("hidden", Boolean(q));
   $("mornings-reading").classList.toggle("hidden", Boolean(q));
   if (!q) return;
-  const found = await api(`/api/search?q=${encodeURIComponent(q)}`);
-  if ($("mornings-search").value.trim() !== q) return;
-  $("mornings-found").replaceChildren(
-    ...found.days.map((d) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.innerHTML = "<span></span><p dir=auto></p>";
-      b.firstChild.textContent = longDate(d.date, true);
-      b.lastChild.textContent = d.excerpt;
-      b.onclick = () => goTo("today", d.date);
-      return b;
-    }),
-  );
-  if (!found.days.length) $("mornings-found").textContent = `No page mentions “${q}”.`;
+  const go = async () => {
+    searchAbort = new AbortController();
+    let found;
+    try {
+      found = await api(`/api/search?q=${encodeURIComponent(q)}`, { signal: searchAbort.signal });
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      throw err;
+    }
+    if ($("mornings-search").value.trim() !== q) return;
+    $("mornings-found").replaceChildren(
+      ...found.days.map((d) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.innerHTML = "<span></span><p dir=auto></p>";
+        b.firstChild.textContent = longDate(d.date, true);
+        b.lastChild.textContent = d.excerpt;
+        b.onclick = () => goTo("today", d.date);
+        return b;
+      }),
+    );
+    if (!found.days.length) $("mornings-found").textContent = `No page mentions “${q}”.`;
+  };
+  if (immediate) return go();
+  searchTimer = setTimeout(() => { searchTimer = 0; go(); }, 120);
 }
 
 export function initMornings(deps) {
   ({ goTo } = deps);
-  $("mornings-search").addEventListener("input", runSearch);
+  $("mornings-search").addEventListener("input", () => runSearch(false));
   $("mornings-export").onclick = () => saveFile("pages");
 }

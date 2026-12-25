@@ -19,25 +19,29 @@ export function settle(nodes, links, rounds = 320) {
   for (let round = 0; round < rounds; round++) {
     const heat = (1 - round / rounds) ** 1.6;
     for (const [a, b, l] of ends) {
+      if (a.held && b.held) continue;
       const dx = b.x + b.vx - a.x - a.vx || 0.1, dy = b.y + b.vy - a.y - a.vy || 0.1;
       const far = Math.hypot(dx, dy);
       const pull = ((far - (l.page ? 58 : 150)) / far) * heat * (l.page ? 0.5 : 0.7) / Math.min(a.ties, b.ties);
       const share = a.ties / (a.ties + b.ties);
-      b.vx -= dx * pull * share; b.vy -= dy * pull * share;
-      a.vx += dx * pull * (1 - share); a.vy += dy * pull * (1 - share);
+      if (!b.held) { b.vx -= dx * pull * share; b.vy -= dy * pull * share; }
+      if (!a.held) { a.vx += dx * pull * (1 - share); a.vy += dy * pull * (1 - share); }
     }
     for (let i = 0; i < nodes.length; i++) {
       const a = nodes[i];
-      a.vx -= a.x * 0.035 * heat;
-      a.vy -= a.y * 0.075 * heat; // windows are wider than they are tall
+      if (!a.held) {
+        a.vx -= a.x * 0.035 * heat;
+        a.vy -= a.y * 0.075 * heat; // windows are wider than they are tall
+      }
       for (let j = i + 1; j < nodes.length; j++) {
         const b = nodes[j];
+        if (a.held && b.held) continue;
         const dx = b.x - a.x || (chance(a.id + b.id) - 0.5), dy = b.y - a.y || (chance(b.id + a.id) - 0.5);
         const near = Math.max(dx * dx + dy * dy, 120);
         if (near > 360000) continue;
         const push = heat / near;
-        a.vx -= dx * push * b.weight; a.vy -= dy * push * b.weight;
-        b.vx += dx * push * a.weight; b.vy += dy * push * a.weight;
+        if (!a.held) { a.vx -= dx * push * b.weight; a.vy -= dy * push * b.weight; }
+        if (!b.held) { b.vx += dx * push * a.weight; b.vy += dy * push * a.weight; }
       }
     }
     for (const n of nodes) {
@@ -114,7 +118,14 @@ export class Graph {
       }
     }
     this.beside = new Map(this.nodes.map((n) => [n.id, new Set([n.id])]));
-    for (const l of this.links) { this.beside.get(l.a).add(l.b); this.beside.get(l.b).add(l.a); }
+    this.byId = new Map(this.nodes.map((n) => [n.id, n]));
+    for (const l of this.links) {
+      l.na = this.byId.get(l.a);
+      l.nb = this.byId.get(l.b);
+      this.beside.get(l.a).add(l.b);
+      this.beside.get(l.b).add(l.a);
+    }
+    this.nameNodes = this.nodes.filter((m) => !m.page).sort((a, b) => b.r - a.r || chance(a.id) - chance(b.id));
 
     this.lay(kept);
     this.draw();
@@ -126,7 +137,7 @@ export class Graph {
   /** Those who have a place keep it. Someone new is put near whoever they belong with. The names are settled first, and the
       pages around them, so that showing the pages moves nobody. */
   lay(kept) {
-    const by = new Map(this.nodes.map((n) => [n.id, n]));
+    const by = this.byId || new Map(this.nodes.map((n) => [n.id, n]));
     for (const n of this.nodes) if (kept[n.id]) { [n.x, n.y] = kept[n.id]; n.held = true; }
     const names = this.nodes.filter((n) => !n.page), sheets = this.nodes.filter((n) => n.page);
     const newcomers = names.filter((n) => !n.held).length;
@@ -184,32 +195,50 @@ export class Graph {
   }
 
   tells(n) {
-    const names = this.nodes.filter((m) => m !== n && !m.page && this.links.some((l) => !l.page && ((l.a === n.id && l.b === m.id) || (l.b === n.id && l.a === m.id)))).map((m) => m.label);
+    const names = [];
+    const neighbors = this.beside?.get(n.id);
+    if (neighbors) {
+      for (const id of neighbors) {
+        if (id === n.id) continue;
+        const m = this.byId?.get(id);
+        if (m && !m.page) names.push(m.label);
+      }
+    }
     return names.length ? `${n.label}, with ${names.join(", ")}` : n.label;
   }
 
   /** Put everything where the view says. Names keep their size however far away they are, and the lesser of two that would overlap is left out. */
   place() {
     const { x, y, k } = this.view;
-    const by = new Map();
     const size = Math.min(1.25, Math.max(0.72, k));
+    const scaleStr = size.toFixed(2);
     for (const n of this.nodes) {
       n.sx = n.x * k + x;
       n.sy = n.y * k + y;
-      n.g.setAttribute("transform", `translate(${n.sx.toFixed(1)} ${n.sy.toFixed(1)})${n.page ? ` scale(${size.toFixed(2)})` : ""}`);
-      by.set(n.id, n);
+      n.sxStr = n.sx.toFixed(1);
+      n.syStr = n.sy.toFixed(1);
+      n.g.setAttribute("transform", n.page ? `translate(${n.sxStr} ${n.syStr}) scale(${scaleStr})` : `translate(${n.sxStr} ${n.syStr})`);
     }
-    for (const l of this.links) for (const line of l.page ? [l.line] : [l.line, l.reach]) {
-      const a = by.get(l.a), b = by.get(l.b);
-      line.setAttribute("x1", a.sx.toFixed(1)); line.setAttribute("y1", a.sy.toFixed(1));
-      line.setAttribute("x2", b.sx.toFixed(1)); line.setAttribute("y2", b.sy.toFixed(1));
+    for (const l of this.links) {
+      const a = l.na, b = l.nb;
+      l.line.setAttribute("x1", a.sxStr); l.line.setAttribute("y1", a.syStr);
+      l.line.setAttribute("x2", b.sxStr); l.line.setAttribute("y2", b.syStr);
+      if (!l.page) {
+        l.reach.setAttribute("x1", a.sxStr); l.reach.setAttribute("y1", a.syStr);
+        l.reach.setAttribute("x2", b.sxStr); l.reach.setAttribute("y2", b.syStr);
+      }
     }
     const said = [];
-    for (const n of this.nodes.filter((m) => !m.page).sort((a, b) => (b.id === this.picked) - (a.id === this.picked) || b.r - a.r || chance(a.id) - chance(b.id))) {
+    const pickedNode = this.picked ? this.byId?.get(this.picked) : null;
+    const placeLabel = (n) => {
       const box = [n.sx - n.wide / 2 - 3, n.sy + n.r + 3, n.sx + n.wide / 2 + 3, n.sy + n.r + LABEL];
       const hidden = said.some((o) => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1]);
       n.g.classList.toggle("unsaid", hidden);
       if (!hidden) said.push(box);
+    };
+    if (pickedNode && !pickedNode.page) placeLabel(pickedNode);
+    for (const n of this.nameNodes || []) {
+      if (n !== pickedNode) placeLabel(n);
     }
   }
 
@@ -310,7 +339,13 @@ export class Graph {
   hands() {
     const { svg } = this;
     const here = (e) => { const r = svg.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-    let held = null;
+    let held = null, dragRaf = 0, dragDx = 0, dragDy = 0;
+    const applyDrag = () => {
+      dragRaf = 0;
+      if (!held || !held.moved) return;
+      if (held.n) { for (const [m, mx, my] of held.from) { m.x = mx + dragDx / this.view.k; m.y = my + dragDy / this.view.k; } this.place(); }
+      else this.go({ ...held.view, x: held.view.x + dragDx, y: held.view.y + dragDy });
+    };
     svg.addEventListener("pointerdown", (e) => {
       if (e.button) return;
       const n = e.target.closest(".name, .sheetlet")?.node;
@@ -326,12 +361,13 @@ export class Graph {
       if (!held.moved && Math.hypot(dx, dy) < 5) return undefined;
       if (!held.moved) { held.moved = true; this.point(null); svg.classList.add("holding"); }
       this.touched = true;
-      if (held.n) { for (const [m, mx, my] of held.from) { m.x = mx + dx / this.view.k; m.y = my + dy / this.view.k; } this.place(); }
-      else this.go({ ...held.view, x: held.view.x + dx, y: held.view.y + dy });
+      dragDx = dx; dragDy = dy;
+      if (!dragRaf) dragRaf = requestAnimationFrame(applyDrag);
       return undefined;
     });
     const drop = (e) => {
       if (!held) return;
+      if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; if (held.moved) applyDrag(); }
       const { moved, n, target } = held;
       held = null;
       svg.classList.remove("holding");

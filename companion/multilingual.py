@@ -14,8 +14,16 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from functools import lru_cache
+
 # Preserve letters, combining marks (essential for Devanagari matras and Urdu diacritics), and digits.
 _WORD_RE = re.compile(r"[\w\u0900-\u097F\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]+", re.UNICODE)
+_DEV_RE = re.compile(r"[\u0900-\u097F]")
+_ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]")
+_LATIN_RE = re.compile(r"[A-Za-z\u00C0-\u024F]")
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_DOUBLE_VOWEL_RE = re.compile(r"([aeiou])\1+")
+_SENTENCE_BOUNDARY_RE = re.compile(r"[^\n.!?।\u06D4]+(?:[.!?।\u06D4]+)?", re.UNICODE)
 
 _DEVANAGARI_CONSONANTS = {
     "\u0915": "k", "\u0916": "kh", "\u0917": "g", "\u0918": "gh", "\u0919": "n",
@@ -86,23 +94,26 @@ _CROSS_SCRIPT_ALIASES = {
 
 def detect_scripts(text: str) -> list[str]:
     """Identify writing scripts present in text in stable order."""
-    found: set[str] = set()
-    for ch in text or "":
-        code = ord(ch)
-        if 0x0900 <= code <= 0x097F:
-            found.add("devanagari")
-        elif (0x0600 <= code <= 0x06FF) or (0x0750 <= code <= 0x077F) or (0xFB50 <= code <= 0xFDFF) or (0xFE70 <= code <= 0xFEFF):
-            found.add("arabic_urdu")
-        elif ("a" <= ch.lower() <= "z") or (0x00C0 <= code <= 0x024F):
-            found.add("latin")
-    return [s for s in ("latin", "devanagari", "arabic_urdu") if s in found]
+    if not text:
+        return []
+    out: list[str] = []
+    if _LATIN_RE.search(text):
+        out.append("latin")
+    if not text.isascii():
+        if _DEV_RE.search(text):
+            out.append("devanagari")
+        if _ARABIC_RE.search(text):
+            out.append("arabic_urdu")
+    return out
 
 
 def is_rtl_dominant(text: str) -> bool:
     """Return True if Perso-Arabic/Urdu letters outnumber LTR letters."""
+    if not text or text.isascii():
+        return False
     rtl = 0
     ltr = 0
-    for ch in text or "":
+    for ch in text:
         code = ord(ch)
         if (0x0600 <= code <= 0x06FF) or (0x0750 <= code <= 0x077F) or (0xFB50 <= code <= 0xFDFF) or (0xFE70 <= code <= 0xFEFF):
             rtl += 1
@@ -113,7 +124,10 @@ def is_rtl_dominant(text: str) -> bool:
 
 def tokenize_multilingual(text: str) -> list[str]:
     """Tokenize mixed Latin, Devanagari, and Urdu text without stripping combining marks."""
-    normalized = unicodedata.normalize("NFC", text or "")
+    raw_text = text or ""
+    if not raw_text:
+        return []
+    normalized = raw_text if raw_text.isascii() else unicodedata.normalize("NFC", raw_text)
     tokens: list[str] = []
     for raw in _WORD_RE.findall(normalized):
         cleaned = raw.strip("_").lower()
@@ -164,30 +178,37 @@ def _fold_urdu(token: str) -> str:
     return "".join(out)
 
 
+@lru_cache(maxsize=32768)
 def transliterate_to_latin_approx(token: str) -> str:
     """Produce an approximate lowercase Latin form for cross-script matching."""
-    tok = unicodedata.normalize("NFC", (token or "").lower())
-    scripts = detect_scripts(tok)
-    if "devanagari" in scripts:
-        folded = _fold_devanagari(tok)
-    elif "arabic_urdu" in scripts:
-        folded = _fold_urdu(tok)
+    if not token:
+        return ""
+    if token.isascii():
+        folded = token.lower()
+        if not folded.isalnum():
+            folded = _NON_ALNUM_RE.sub("", folded)
     else:
-        folded = tok
-    folded = re.sub(r"[^a-z0-9]+", "", folded)
+        tok = unicodedata.normalize("NFC", token.lower())
+        if _DEV_RE.search(tok):
+            folded = _fold_devanagari(tok)
+        elif _ARABIC_RE.search(tok):
+            folded = _fold_urdu(tok)
+        else:
+            folded = tok
+        folded = _NON_ALNUM_RE.sub("", folded)
     # Collapse repeated long vowels lightly for alias matching (e.g., baarish -> barish).
     canonical = _CROSS_SCRIPT_ALIASES.get(folded)
     if canonical:
         return canonical
     # Check normalized double-vowel variant
-    squeezed = re.sub(r"([aeiou])\1+", r"\1", folded)
+    squeezed = _DOUBLE_VOWEL_RE.sub(r"\1", folded)
     return _CROSS_SCRIPT_ALIASES.get(squeezed, folded)
 
 
-def char_ngrams(text: str, n_min: int = 3, n_max: int = 5) -> list[str]:
+def char_ngrams(text: str, n_min: int = 3, n_max: int = 5, tokens: list[str] | None = None) -> list[str]:
     """Generate script-safe character n-grams across tokens."""
     grams: list[str] = []
-    for tok in tokenize_multilingual(text):
+    for tok in (tokenize_multilingual(text) if tokens is None else tokens):
         padded = f"<{tok}>"
         length = len(padded)
         for n in range(n_min, n_max + 1):
@@ -206,8 +227,7 @@ def split_sentences_with_spans(text: str) -> list[tuple[str, int, int]]:
     if not text:
         return spans
     # Keep line boundaries and sentence terminators including Devanagari danda (।) and Urdu full stop (۔).
-    boundary = re.compile(r"[^\n.!?।\u06D4]+(?:[.!?।\u06D4]+)?", re.UNICODE)
-    for match in boundary.finditer(text):
+    for match in _SENTENCE_BOUNDARY_RE.finditer(text):
         raw = match.group(0)
         left_trim = len(raw) - len(raw.lstrip(" \t\r"))
         right_trim = len(raw) - len(raw.rstrip(" \t\r"))

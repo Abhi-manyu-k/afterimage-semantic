@@ -182,7 +182,7 @@ def add_world_routes(app: FastAPI, ctx: "AppContext") -> None:
 
     @app.post("/api/world/next")
     def next_step(req: NextRequest) -> dict[str, Any]:
-        scenes = bool(ctx.db.list_pieces())
+        scenes = ctx.db.has_active_pieces()
         return {"step": known(lambda: world().next_step(req.focus, req.skip, scenes))}
 
     @app.post("/api/world/stars")

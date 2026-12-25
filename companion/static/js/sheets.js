@@ -74,9 +74,12 @@ export function grain() {
   const c = Object.assign(document.createElement("canvas"), { width: 160, height: 160 });
   const x = c.getContext("2d");
   const dots = x.createImageData(160, 160);
-  for (let i = 0; i < dots.data.length; i += 4) {
-    dots.data.set([70, 55, 40], i);
-    dots.data[i + 3] = Math.random() < 0.5 ? Math.random() * 13 : 0;
+  const d = dots.data;
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = 70;
+    d[i + 1] = 55;
+    d[i + 2] = 40;
+    d[i + 3] = Math.random() < 0.5 ? Math.random() * 13 : 0;
   }
   x.putImageData(dots, 0, 0);
   x.strokeStyle = "rgba(90,70,50,0.05)";
